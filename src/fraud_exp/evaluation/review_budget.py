@@ -1,0 +1,97 @@
+"""Review-budget evaluation: BLOCK / WARN / ALLOW zones under a daily review capacity K.
+
+Everything works on saved scores. A threshold is only ever chosen from validation arrays.
+Zones: Block = score >= t_block (frozen on validation at a low FPR alpha). Block is automatic
+and does not use review capacity. Warn = the K highest scores of each day among the rows that
+are not Block, so a day has at most K Warn rows and block + warn alerts in total.
+Allow = everything else.
+Block rows are the highest scores of a day, so Block plus Warn is exactly the top (block + k)
+rows of that day. Policy A at the same total number of alerts therefore flags the same rows.
+What Block changes is who handles them: people review k rows instead of block + k.
+Policy A reviews only the K highest scores of each day. Policy B only blocks. Both use the
+same K and t_block as the three-zone policy, so the three policies compare at the same budget.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def daily_topk_mask(score, day_ids, k: int) -> np.ndarray:
+    """True for the k highest scores of every day. Ties are broken by row order."""
+    score, day_ids = np.asarray(score, dtype=float), np.asarray(day_ids)
+    out = np.zeros(len(score), dtype=bool)
+    for d in np.unique(day_ids):
+        idx = np.flatnonzero(day_ids == d)
+        if k >= len(idx):
+            out[idx] = True
+        elif k > 0:
+            order = np.argsort(-score[idx], kind="stable")[:k]
+            out[idx[order]] = True
+    return out
+
+
+def threshold_at_budget(val_score, val_day_ids, k: int) -> float:
+    """Score threshold frozen on validation that gives about k alerts per day there."""
+    val_score, val_day_ids = np.asarray(val_score, dtype=float), np.asarray(val_day_ids)
+    n_days = len(np.unique(val_day_ids))
+    n_alert = int(min(max(round(k * n_days), 1), len(val_score)))
+    return float(np.sort(val_score)[::-1][n_alert - 1])
+
+
+def zone_masks(score, day_ids, k: int, t_block: float):
+    """Boolean masks (block, warn, alert). Block does not use the k review slots."""
+    score = np.asarray(score, dtype=float)
+    block = score >= t_block
+    # Warn: top k per day among the rows Block did not take.
+    warn = daily_topk_mask(np.where(block, -np.inf, score), day_ids, k) & ~block
+    return block, warn, block | warn
+
+
+def daily_topn_mask(score, day_ids, n_by_day: dict) -> np.ndarray:
+    """True for the n_by_day[day] highest scores of every day. Ties are broken by row order."""
+    score, day_ids = np.asarray(score, dtype=float), np.asarray(day_ids)
+    out = np.zeros(len(score), dtype=bool)
+    for d in np.unique(day_ids):
+        idx = np.flatnonzero(day_ids == d)
+        n = int(min(n_by_day.get(d, 0), len(idx)))
+        if n > 0:
+            out[idx[np.argsort(-score[idx], kind="stable")[:n]]] = True
+    return out
+
+
+def zone_metrics(y, score, day_ids, k: int, t_block: float, amount=None) -> dict:
+    """Zone table for one model, one seed, one review budget k (Warn rows per day)."""
+    y = np.asarray(y).astype(int)
+    score = np.asarray(score, dtype=float)
+    n_days = len(np.unique(day_ids))
+    block, warn, alert = zone_masks(score, day_ids, k, t_block)
+    allow = ~alert
+    pos, neg = int(y.sum()), int((y == 0).sum())
+    topk = daily_topk_mask(score, day_ids, k)             # policy A: review only the top k
+    # Policy A with as many alerts per day as the three zones raise. Same rows up to ties.
+    days_u = np.unique(day_ids)
+    equal_total = daily_topn_mask(
+        score, day_ids, {d: int(alert[np.asarray(day_ids) == d].sum()) for d in days_u})
+    amt = None if amount is None else np.asarray(amount, dtype=float)
+    out = {"k": k, "alerts_per_day": alert.sum() / n_days,
+           "recall_block": (block & (y == 1)).sum() / max(pos, 1),
+           "recall_warn": (warn & (y == 1)).sum() / max(pos, 1),
+           "recall_cum": (alert & (y == 1)).sum() / max(pos, 1),
+           "recall_policy_a": (topk & (y == 1)).sum() / max(pos, 1),
+           "recall_policy_b": (block & (y == 1)).sum() / max(pos, 1),
+           "recall_policy_a_equal_total": (equal_total & (y == 1)).sum() / max(pos, 1),
+           "block_false_per_day": (block & (y == 0)).sum() / n_days,
+           "fpr_block": (block & (y == 0)).sum() / max(neg, 1),
+           "fpr_cum": (alert & (y == 0)).sum() / max(neg, 1),
+           "fpr_policy_a": (topk & (y == 0)).sum() / max(neg, 1),
+           "precision_block": (y[block].mean() if block.any() else np.nan),
+           "precision_warn": (y[warn].mean() if warn.any() else np.nan),
+           "block_per_day": block.sum() / n_days, "warn_per_day": warn.sum() / n_days,
+           # share of all fraud that slips through, and fraud rate inside Allow
+           "slip_rate": (allow & (y == 1)).sum() / max(pos, 1),
+           "allow_fraud_rate": (y[allow].mean() if allow.any() else np.nan)}
+    if amt is not None:
+        out["missed_amount"] = float(amt[allow & (y == 1)].sum())
+        out["recall_amount"] = float(amt[alert & (y == 1)].sum() / max(amt[y == 1].sum(), 1e-12))
+    return out
