@@ -1,0 +1,7 @@
+# data_root can be overridden with the FRAUD_DATA_ROOT environment variable
+data_root: datasets
+raw_subdir: ieee-cis
+split_subdir: processed/temporal_80_10_10
+train_frac: 0.8
+val_frac: 0.1
+gap_days: 0.0

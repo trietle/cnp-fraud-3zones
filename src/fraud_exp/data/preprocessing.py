@@ -1,0 +1,160 @@
+"""Train-only preprocessing.
+
+encoding="frequency" (default): frequency encoding of categoricals plus median imputation.
+encoding="ordinal" (Tier 1): categoricals become integer codes 1..K by train frequency.
+    impute=False  trees: codes and numerics keep NaN. Unseen and missing categories are NaN.
+    impute=True   embedding nets: unseen, missing and rare (< min_count) categories get code 0,
+                  numerics get median imputation. Code columns come first and are never
+                  standardized. Dataset.cat_cardinalities lists the embedding table sizes.
+    missing_indicator  adds one 0/1 column per distinct train missingness pattern of the numeric
+                  columns (impute=True only). They are placed last and never scaled.
+    numeric_transform="quantile" maps numerics to a normal distribution with train quantiles.
+    log1p_cols  numeric columns that get log(1 + x) after imputation and before scaling. Meant for
+                skewed positive columns such as TransactionAmt. Trees do not need it.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from fraud_exp.data.loading import ID_COL, TARGET, TIME_COL, Dataset
+from fraud_exp.data.validation import check_features_no_target
+
+MISSING = "__MISSING__"
+DEFAULT_EXTRA_CAT = ["card1", "card2", "card3", "card5", "addr1", "addr2"]
+
+
+@dataclass
+class Preprocessor:
+    use_time: bool = False
+    standardize: bool = False
+    drop_regex: list[str] = field(default_factory=list)   # feature-group ablation
+    encoding: str = "frequency"   # frequency or ordinal
+    impute: bool = True           # median imputation of numerics (False keeps NaN for trees)
+    min_count: int = 1            # ordinal only: categories rarer than this are treated as unseen
+    missing_indicator: bool = False
+    numeric_transform: str = "standard"   # standard (uses `standardize`) or quantile
+    log1p_cols: list[str] = field(default_factory=list)
+    extra_categorical: list[str] = field(default_factory=lambda: list(DEFAULT_EXTRA_CAT))
+    cat_cols: list[str] = field(default_factory=list)
+    num_cols: list[str] = field(default_factory=list)
+    freq: dict[str, dict[str, float]] = field(default_factory=dict)
+    codes: dict[str, dict[str, int]] = field(default_factory=dict)
+    ind_cols: list[str] = field(default_factory=list)       # names of indicator columns
+    ind_src: dict[str, str] = field(default_factory=dict)   # indicator name -> source column
+    quantile: object = None
+    medians: dict[str, float] = field(default_factory=dict)
+    means: dict[str, float] = field(default_factory=dict)
+    stds: dict[str, float] = field(default_factory=dict)
+    fitted: bool = False
+
+    @property # can call the method as variable e.g prep.feature_names
+    def feature_names(self) -> list[str]:
+        return self.cat_cols + self.num_cols + self.ind_cols
+
+    @property
+    def cat_cardinalities(self) -> list[int] | None:
+        """Embedding table sizes (code 0 is unknown). None unless codes feed an embedding net."""
+        if self.encoding == "ordinal" and self.impute:
+            return [len(self.codes[c]) + 1 for c in self.cat_cols]
+        return None
+
+    @staticmethod
+    def _key(s: pd.Series) -> pd.Series:
+        return s.astype(object).where(s.notna(), MISSING).astype(str)
+
+    def fit(self, train: pd.DataFrame) -> Preprocessor:
+        """Fit on TRAIN only."""
+        excluded = {ID_COL, TARGET} | (set() if self.use_time else {TIME_COL})
+        cols = [c for c in train.columns if c not in excluded]
+        if self.drop_regex:
+            pats = [re.compile(r) for r in self.drop_regex]
+            cols = [c for c in cols if not any(p.fullmatch(c) for p in pats)]
+        obj = [c for c in cols if train[c].dtype == object or str(train[c].dtype) == "str"]
+        extra = [c for c in self.extra_categorical if c in cols and c not in obj]
+        self.cat_cols = obj + extra
+        if self.encoding not in ("frequency", "ordinal"):
+            raise ValueError(f"unknown encoding {self.encoding}")
+        self.freq, self.codes = {}, {}
+        for c in self.cat_cols:
+            counts = self._key(train[c]).value_counts()
+            if self.encoding == "frequency":
+                self.freq[c] = (counts / len(train)).to_dict()
+            else:
+                kept = counts[(counts >= self.min_count) & (counts.index != MISSING)]
+                order = sorted(kept.items(), key=lambda kv: (-kv[1], kv[0]))
+                self.codes[c] = {k: i + 1 for i, (k, _) in enumerate(order)}
+        nums = [c for c in cols if c not in self.cat_cols]
+        self.num_cols = [c for c in nums if train[c].notna().any()]
+        self.medians = {c: float(train[c].median()) for c in self.num_cols}
+        for c in self.log1p_cols:
+            if c in self.num_cols and train[c].min() < 0:
+                raise ValueError(f"log1p_cols: {c} has negative values in train")
+        self.ind_cols, self.ind_src = [], {}
+        if self.missing_indicator and self.impute:
+            seen: set[bytes] = set()
+            for c in self.num_cols:
+                m = train[c].isna().to_numpy()
+                if not m.any():
+                    continue
+                key = m.tobytes()
+                if key in seen:
+                    continue   # same missingness pattern as an earlier column
+                seen.add(key)
+                self.ind_cols.append(f"{c}__isna")
+                self.ind_src[f"{c}__isna"] = c
+        if self.numeric_transform == "quantile":
+            from sklearn.preprocessing import QuantileTransformer
+
+            enc = self._encode(train)[self.num_cols]
+            self.quantile = QuantileTransformer(
+                n_quantiles=1000, output_distribution="normal", subsample=200_000,
+                random_state=0).fit(enc.to_numpy())
+        elif self.standardize:
+            enc = self._encode(train)[self._scaled_cols()]
+            self.means = enc.mean().to_dict()
+            self.stds = enc.std().replace(0, 1.0).fillna(1.0).to_dict()
+        self.fitted = True
+        check_features_no_target(self.feature_names)
+        return self
+
+    def _scaled_cols(self) -> list[str]:
+        """Code columns are indices, so only numerics are scaled in ordinal mode."""
+        return self.num_cols if self.encoding == "ordinal" else self.cat_cols + self.num_cols
+
+    def _encode(self, df: pd.DataFrame) -> pd.DataFrame:
+        out = {}
+        for c in self.cat_cols:
+            s = self._key(df[c])
+            if self.encoding == "frequency":
+                out[c] = s.map(self.freq[c]).fillna(0.0).astype("float32").to_numpy()
+            else:
+                enc = s.map(self.codes[c])
+                out[c] = (enc.fillna(0.0) if self.impute else enc).astype("float32").to_numpy()
+        for c in self.num_cols:
+            v = df[c].fillna(self.medians[c]) if self.impute else df[c]
+            if c in self.log1p_cols:
+                v = np.log1p(v.clip(lower=0))
+            out[c] = v.astype("float32").to_numpy()
+        for name, src in self.ind_src.items():
+            out[name] = df[src].isna().astype("float32").to_numpy()
+        return pd.DataFrame(out, index=df.index)
+
+    def transform(self, df: pd.DataFrame, name: str = "") -> Dataset:
+        if not self.fitted:
+            raise RuntimeError("Preprocessor must be fitted on train first")
+        X = self._encode(df)
+        if self.numeric_transform == "quantile":
+            q = self.quantile.transform(X[self.num_cols].to_numpy())
+            X[self.num_cols] = q.astype("float32")
+        elif self.standardize:
+            for c in self._scaled_cols():
+                X[c] = ((X[c] - self.means[c]) / self.stds[c]).astype("float32")
+        return Dataset(X=X, y=df[TARGET].to_numpy(), ids=df[ID_COL].to_numpy(), name=name,
+                       cat_cardinalities=self.cat_cardinalities,
+                       n_indicators=len(self.ind_cols),
+                       cat_columns=list(self.cat_cols) if self.encoding == "ordinal" else None)

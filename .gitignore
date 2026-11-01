@@ -218,3 +218,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project artifacts
+datasets/
+results/
+mlruns/
+mlflow*.db
+optuna/
+outputs/
+multirun/
+reports/
