@@ -3,6 +3,8 @@
 Stages:
   dev    fit on train, early stop on val, pick threshold on val, freeze it. No test access.
   final  needs final_eval=true and the frozen record. Loads the saved model, scores test once.
+
+All files go to the layout of experiments/layout.py (tier1_seed_<seed>/{models,preds,metrics,logs}).
 """
 
 from __future__ import annotations
@@ -15,17 +17,19 @@ from collections.abc import Callable
 from pathlib import Path
 
 import mlflow
+import numpy as np
 
 from fraud_exp.data.preprocessing import Preprocessor
 from fraud_exp.evaluation.metrics import evaluate
 from fraud_exp.evaluation.thresholds import freeze, select_threshold
-from fraud_exp.experiments import tracking
+from fraud_exp.experiments import layout, tracking
 from fraud_exp.experiments.gate import TestGate
 from fraud_exp.models.base import build_model
 from fraud_exp.seeding import seed_everything
 
 log = logging.getLogger(__name__)
-NON_IDENTITY_KEYS = ("stage", "final_eval", "resume", "_dataset_id")
+NON_IDENTITY_KEYS = ("stage", "final_eval", "resume", "_dataset_id", "out_root", "run_suffix",
+                     "tracking_uri", "artifact_root")
 
 
 def cfg_hash(cfg: dict) -> str:
@@ -34,10 +38,6 @@ def cfg_hash(cfg: dict) -> str:
 
 def tags_dataset_id(cfg: dict) -> str:
     return str(cfg.get("_dataset_id", "unknown"))
-
-
-def run_key(cfg: dict) -> str:
-    return f"{cfg['model']['name']}_{cfg['variant']}_{cfg_hash(cfg)}_s{cfg['seed']}"
 
 
 def latency_ms_per_1k(model, X, repeats: int = 3) -> float:
@@ -74,10 +74,9 @@ def run_experiment(
     seed = cfg["seed"]
     cfg = {**cfg, "_dataset_id": (fingerprint or {}).get("id", "unknown")}
     seed_everything(seed, cfg.get("deterministic", True))
-    root = Path(cfg.get("results_dir", "results"))
-    key = run_key(cfg)
-    model_dir = root / "models" / key
-    frozen_path = root / "frozen" / f"{key}.json"
+    mname = cfg["model"]["name"]
+    d = layout.seed_dir(seed, cfg.get("out_root"), cfg.get("run_suffix"))
+    frozen = layout.frozen_path(d, mname)
     stage = cfg["stage"]
     tags = {"stage": stage, "model": cfg["model"]["name"], "variant": cfg["variant"],
             "seed": seed, "config_hash": cfg_hash(cfg),
@@ -85,8 +84,10 @@ def run_experiment(
             "split_protocol": (fingerprint or {}).get("protocol", "unknown")}
     name = tracking.run_name(stage, cfg["model"]["name"], cfg["variant"], seed)
     with tmp_artifacts() as tmp, tracking.start_run(
-        cfg["tracking_uri"], cfg["experiment"], name, tags,
-        artifact_root=cfg.get("artifact_root"),
+        cfg.get("tracking_uri") or layout.mlflow_uri(cfg.get("out_root"), cfg.get("run_suffix")),
+        cfg["experiment"], name, tags,
+        artifact_root=(cfg.get("artifact_root")
+                       or layout.mlflow_artifact_root(cfg.get("out_root"), cfg.get("run_suffix"))),
     ) as run:
         tracking.log_params({"seed": seed, "model": cfg["model"], "threshold": cfg["threshold"],
                              "features": cfg.get("features", {})})
@@ -99,10 +100,9 @@ def run_experiment(
         pre = make_preprocessor(cfg).fit(train_frame)
         model = build_model(cfg["model"], seed)
         if stage == "dev":
-            out = _dev(cfg, model, pre, train_frame, val_frame, model_dir, frozen_path, tmp, run)
+            out = _dev(cfg, model, pre, train_frame, val_frame, d, frozen, run)
         elif stage == "final":
-            out = _final(cfg, model, pre, val_frame, test_frame_loader, model_dir, frozen_path,
-                         tmp, run)
+            out = _final(cfg, model, pre, test_frame_loader, d, frozen, run)
         else:
             raise ValueError(f"unknown stage {stage}")
         out["run_id"] = run.info.run_id
@@ -118,11 +118,11 @@ class tmp_artifacts:
         self._d.cleanup()
 
 
-def _dev(cfg, model, pre, train_frame, val_frame, model_dir, frozen_path, tmp, run) -> dict:
+def _dev(cfg, model, pre, train_frame, val_frame, d, frozen, run) -> dict:
+    name = cfg["model"]["name"]
     train, val = pre.transform(train_frame, "train"), pre.transform(val_frame, "val")
     if cfg.get("checkpointing", True) and hasattr(model, "set_checkpoint"):
-        ckpt = Path(cfg.get("results_dir", "results")) / "checkpoints" / run_key(cfg) / "last.pt"
-        model.set_checkpoint(ckpt, cfg.get("resume", True),
+        model.set_checkpoint(layout.checkpoint_path(d, name), cfg.get("resume", True),
                              {"config_hash": cfg_hash(cfg), "seed": cfg["seed"],
                               "dataset_id": tags_dataset_id(cfg)})
     fit = model.fit(train, val, cfg)
@@ -144,34 +144,45 @@ def _dev(cfg, model, pre, train_frame, val_frame, model_dir, frozen_path, tmp, r
     mlflow.set_tag("device", fit.device)
     mlflow.set_tag("latency_device", model.inference_device)
     mlflow.log_dict(sel, "threshold_report.json")
-    pred_dir = Path(cfg.get("results_dir", "results")) / "predictions" / run_key(cfg)
-    tracking.log_predictions(val.ids, val.y, p_val, "val", pred_dir)
-    mlflow.set_tag("predictions_dir", str(pred_dir))
-    model_dir.mkdir(parents=True, exist_ok=True)
-    model.save(model_dir)
-    mlflow.log_artifacts(str(model_dir), "model")
-    freeze(sel, frozen_path, {"config_hash": cfg_hash(cfg), "model_dir": str(model_dir),
-                              "run_id": run.info.run_id, "seed": cfg["seed"]})
-    mlflow.log_artifact(str(frozen_path), "frozen")
+    scores = layout.preds_path(d, name, "val")
+    np.save(scores, p_val)
+    mlflow.log_artifact(str(scores), "predictions")
+    with tempfile.TemporaryDirectory() as t:
+        model.save(Path(t))
+        layout.store_model(Path(t), name, d)
+        mlflow.log_artifacts(t, "model")
+    notebook_metrics = layout.evaluate(val.y, p_val, sel["threshold"])
+    notebook_metrics.update(train_sec=round(float(fit.train_seconds), 1),
+                            best_iter=fit.best_iteration)
+    (d / "metrics" / f"{name}.json").write_text(json.dumps(notebook_metrics, indent=2,
+                                                           default=float))
+    freeze(sel, frozen, {"config_hash": cfg_hash(cfg), "run_id": run.info.run_id,
+                         "seed": cfg["seed"]})
+    mlflow.log_artifact(str(frozen), "frozen")
     log.info("dev val AP=%.4f threshold=%.4f", metrics["average_precision"], sel["threshold"])
-    return {"val": metrics, "threshold": sel, "fit": fit, "frozen_path": frozen_path}
+    return {"val": metrics, "threshold": sel, "fit": fit, "frozen_path": frozen}
 
 
-def _final(cfg, model, pre, val_frame, loader, model_dir, frozen_path, tmp, run) -> dict:
-    gate = TestGate(frozen_path, cfg.get("final_eval", False),
-                    Path(cfg.get("results_dir", "results")) / "test_access.log")
-    record = gate.open(run_key(cfg))
+def _final(cfg, model, pre, loader, d, frozen, run) -> dict:
+    name = cfg["model"]["name"]
+    gate = TestGate(frozen, cfg.get("final_eval", False), layout.access_log_path(d))
+    record = gate.open(f"{name}_s{cfg['seed']}")
+    if record.get("config_hash") != cfg_hash(cfg):
+        raise ValueError(f"The frozen record of {name} comes from another config. "
+                         "Run the dev stage again with the current config.")
     if loader is None:
         raise ValueError("final stage needs a test loader")
-    model.load(Path(record["model_dir"]))
+    layout.load_model(model, name, d)
     test = pre.transform(loader(), "test")
     p = model.predict_proba(test.X)
     metrics = evaluate(test.y, p, record["threshold"])
     tracking.log_metrics(metrics, prefix="test_")
     mlflow.set_tag("frozen_from_run", record["run_id"])
-    pred_dir = Path(cfg.get("results_dir", "results")) / "predictions" / run_key(cfg)
-    tracking.log_predictions(test.ids, test.y, p, "test", pred_dir)
-    mlflow.set_tag("predictions_dir", str(pred_dir))
+    scores = layout.preds_path(d, name, "test")
+    np.save(scores, p)
+    mlflow.log_artifact(str(scores), "predictions")
+    (d / "metrics" / f"{name}_test.json").write_text(
+        json.dumps(layout.evaluate(test.y, p, record["threshold"]), indent=2, default=float))
     mlflow.set_tag("latency_device", model.inference_device)
     mlflow.log_metrics({"inference_ms_per_1k_test": latency_ms_per_1k(model, test.X)})
     return {"test": metrics, "threshold": record}

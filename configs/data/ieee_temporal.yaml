@@ -1,5 +1,5 @@
-# data_root can be overridden with the FRAUD_DATA_ROOT environment variable
-data_root: datasets
+# null means <OUT_ROOT>/datasets. The FRAUD_DATA_ROOT environment variable overrides both.
+data_root: null
 raw_subdir: ieee-cis
 split_subdir: processed/temporal_80_10_10
 train_frac: 0.8

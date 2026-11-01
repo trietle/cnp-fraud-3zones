@@ -9,9 +9,12 @@ experiment: zones
 variant: base
 seed: 0
 deterministic: true
-tracking_uri: sqlite:///mlflow.db
+# Where files go is set by OUT_ROOT and RUN_SUFFIX (environment) or by the two keys below.
+# tracking_uri null means <OUT_ROOT>_<RUN_SUFFIX>/mlflow.db
+out_root: null
+run_suffix: null
+tracking_uri: null
 artifact_root: null
-results_dir: results
 features:
   use_time: false
 threshold:

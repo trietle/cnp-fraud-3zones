@@ -36,8 +36,10 @@ OPTIONAL = (
     "sample_submission.csv",
 )
 
+from fraud_exp.data.loading import resolve_data_root  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUT = ROOT / "datasets" / "ieee-cis"
+DEFAULT_OUT = resolve_data_root() / "ieee-cis"
 ACCESS_TOKEN_PATHS = (
     Path.home() / ".kaggle" / "access_token",
     Path.home() / ".config" / "kaggle" / "access_token",

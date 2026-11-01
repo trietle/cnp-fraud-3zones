@@ -6,12 +6,11 @@ Trees (LightGBM, XGBoost, CatBoost) use TreeSHAP, networks use integrated gradie
 Rows are not stratified by label.
 
 Example: uv run python scripts/xai_warn.py --model logreg_embed --seed 95
-Writes results/analysis/<run key>/xai_warn_metrics.csv and xai_warn_importance.npz.
+Writes xai_warn_metrics.csv and xai_warn_importance.npz to
+<OUT_ROOT>_<suffix>/tier1_seed_<seed>/metrics/. Rows of other models in these files are kept.
 """
 
 import argparse
-import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -19,6 +18,7 @@ import pandas as pd
 from fraud_exp.data.loading import load_split_frame, resolve_data_root
 from fraud_exp.evaluation.thresholds import select_threshold
 from fraud_exp.experiments.config import load_config
+from fraud_exp.experiments.layout import load_model, merge_rows, seed_dir
 from fraud_exp.experiments.runner import make_preprocessor
 from fraud_exp.models.base import build_model
 from fraud_exp.seeding import seed_everything
@@ -31,7 +31,7 @@ from fraud_exp.xai.explain import (
     tree_shap,
 )
 from fraud_exp.xai.warn import K_XAI, N_XAI_WARN, pick_warn_and_random
-from fraud_exp.zones import BLOCK_FPR, find_frozen, load_scores
+from fraud_exp.zones import BLOCK_FPR, load_scores
 
 TREES = ("lightgbm", "xgboost", "catboost")
 KS = (0, 1, 2, 5, 10, 20, 50)
@@ -40,13 +40,12 @@ XW_SEED = XAI_ROW_SEED + 1
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", default="logreg_embed")
-ap.add_argument("--variant", default="base")
 ap.add_argument("--seed", type=int, default=95)
-ap.add_argument("--results-dir", default="results")
+ap.add_argument("--out-root", default=None, help="OUT_ROOT of the layout (env OUT_ROOT)")
+ap.add_argument("--run-suffix", default=None, help="RUN_SUFFIX of the layout (env RUN_SUFFIX)")
 a = ap.parse_args()
 
 name = a.model
-res = Path(a.results_dir)
 seed_everything(a.seed, True)
 d = load_config([])["data"]
 split_dir = resolve_data_root(d["data_root"]) / d["split_subdir"]
@@ -64,14 +63,12 @@ def fold(attr: np.ndarray, names: list[str], ind_src: dict, order: list[str]) ->
     return df[order].to_numpy()
 
 
-frozen_path = find_frozen(res, name, a.variant, a.seed)
-out = res / "analysis" / frozen_path.stem
-out.mkdir(parents=True, exist_ok=True)
-frozen = json.loads(frozen_path.read_text())
-cfg = load_config([f"model={name}", f"variant={a.variant}", f"seed={a.seed}"])
+d_out = seed_dir(a.seed, a.out_root, a.run_suffix)
+out = d_out / "metrics"
+cfg = load_config([f"model={name}", f"seed={a.seed}"])
 pre = make_preprocessor(cfg).fit(train)
 model = build_model(cfg["model"], a.seed)
-model.load(Path(frozen["model_dir"]))
+load_model(model, name, d_out)
 ds_tr, ds_te = pre.transform(train, "train"), pre.transform(test, "test")
 cols = list(ds_te.X.columns)
 is_tree = name in TREES
@@ -79,8 +76,8 @@ order = pre.cat_cols + pre.num_cols        # feature order of the folded attribu
 X_all = ds_te.X.to_numpy("float32")
 
 # Zones from the saved scores: t_block frozen on validation, WARN from the test scores
-sv = load_scores(res, frozen_path.stem, "val")["proba"].to_numpy()
-st = load_scores(res, frozen_path.stem, "test")["proba"].to_numpy()
+sv = load_scores(d_out, name, "val", len(val))
+st = load_scores(d_out, name, "test", len(test))
 t_block = select_threshold(y_va, sv, "recall_at_fpr", BLOCK_FPR)["threshold"]
 w_pick, r_pick, n_warn = pick_warn_and_random(st, day_te, t_block, XW_SEED, K_XAI, N_XAI_WARN)
 
@@ -125,9 +122,11 @@ for sample, ix in (("warn", w_pick), ("random", r_pick)):
 print(f"{name}: WARN rows {n_warn:,}, explained {len(w_pick)}", flush=True)
 
 tab = pd.DataFrame(rows)
-tab.to_csv(out / "xai_warn_metrics.csv", index=False)
-np.savez_compressed(out / "xai_warn_importance.npz", k=np.array(K_XAI),
-                    row_seed=np.array(XW_SEED), **imps)
+merge_rows(out / "xai_warn_metrics.csv", tab, name)
+npz = out / "xai_warn_importance.npz"
+old = dict(np.load(npz)) if npz.exists() else {}
+old.update({f"{name}__{sample}": v for sample, v in imps.items()})
+np.savez_compressed(npz, **{**old, "k": np.array(K_XAI), "row_seed": np.array(XW_SEED)})
 
 feats = order
 print(f"\nK = {K_XAI}. The two samples have different fraud rates, read metrics with fraud_rate.")

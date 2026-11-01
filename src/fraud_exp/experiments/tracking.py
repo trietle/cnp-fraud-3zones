@@ -91,14 +91,6 @@ def log_metrics(metrics: dict, prefix: str = "", step: int | None = None) -> Non
     mlflow.log_metrics(clean, step=step)
 
 
-def log_predictions(ids, y, p, split: str, tmp_dir: Path) -> Path:
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    path = tmp_dir / f"predictions_{split}.parquet"
-    pd.DataFrame({"TransactionID": ids, "y_true": y, "proba": p}).to_parquet(path, index=False)
-    mlflow.log_artifact(str(path), "predictions")
-    return path
-
-
 def find_finished_run(tracking_uri: str, experiment: str, stage: str, config_hash: str,
                       variant: str, seed: int):
     """Return the newest FINISHED run with the same stage, config hash, variant and seed."""

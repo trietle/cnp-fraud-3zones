@@ -20,7 +20,9 @@ SPLITS = ("train", "val", "test")
 
 
 def resolve_data_root(data_root: str | None = None) -> Path:
-    root = os.environ.get("FRAUD_DATA_ROOT") or data_root or "datasets"
+    from fraud_exp.experiments.layout import data_root as default_data_root
+
+    root = os.environ.get("FRAUD_DATA_ROOT") or data_root or default_data_root()
     return Path(root).expanduser().resolve()
 
 

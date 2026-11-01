@@ -228,3 +228,5 @@ optuna/
 outputs/
 multirun/
 reports/
+
+fraud_baselines_out*/
