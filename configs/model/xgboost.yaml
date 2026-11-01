@@ -1,0 +1,18 @@
+# Tier 1 for trees: raw features, NaN kept natively, categoricals as ordinal codes.
+name: xgboost
+preprocess:
+  standardize: false
+  encoding: ordinal
+  impute: false
+  min_count: 5   # same rare bucket rule as the neural models and the notebooks
+params:
+  device: cuda
+  n_estimators: 5000
+  early_stopping_rounds: 100
+  max_depth: 12
+  learning_rate: 0.07670769310800687
+  min_child_weight: 1.2000318072793215
+  subsample: 0.8658397295144843
+  colsample_bytree: 0.6232816322748336
+  reg_lambda: 0.014953593190800864
+  gamma: 0.0003745966402434048

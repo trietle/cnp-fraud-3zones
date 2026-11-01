@@ -1,7 +1,7 @@
 """Attributions and XAI metrics. Self contained so the notebook can embed this file as is.
 
 Attributions are matrices (n_rows, n_features) in log odds space.
-    tree_shap            TreeSHAP for LightGBM and XGBoost.
+    tree_shap            TreeSHAP for LightGBM, XGBoost and CatBoost.
     integrated_gradients Integrated gradients for EmbedNet models, summed back to input features.
 Metrics (all model agnostic, use only a predict function):
     deletion_report      faithfulness. Replace the top k attributed features by a baseline.
@@ -17,8 +17,17 @@ import numpy as np
 # ------------------------------------------------------------------ attributions
 
 
-def tree_shap(model, X, kind: str = "lightgbm", cat_cols=None) -> np.ndarray:
-    """SHAP values in log odds for a fitted tree model. kind: lightgbm or xgboost."""
+def tree_shap(model, X, kind: str, cat_cols=None) -> np.ndarray:
+    """SHAP values in log odds for a fitted tree model. kind: lightgbm, xgboost or catboost."""
+    if kind == "catboost":
+        from catboost import Pool
+
+        Xc = X.copy()
+        for c in cat_cols or []:
+            Xc[c] = Xc[c].fillna(-1).astype("int64")
+        sv = model.get_feature_importance(Pool(Xc, cat_features=list(cat_cols or [])),
+                                          type="ShapValues")
+        return np.asarray(sv)[:, :-1]            # last column is the expected value
     import shap
 
     booster = model.booster_ if kind == "lightgbm" else model.get_booster()

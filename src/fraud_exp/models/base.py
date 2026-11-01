@@ -34,12 +34,28 @@ class ResearchModel(Protocol):
 def build_model(model_cfg: dict, seed: int) -> ResearchModel:
     name = model_cfg["name"]
     params = dict(model_cfg.get("params", {}))
-    if name == "logreg_embed":
-        from fraud_exp.models.neural.logreg_embed import LogRegEmbedModel
-
-        return LogRegEmbedModel(params, seed)
     if name == "lightgbm":
         from fraud_exp.models.lightgbm_model import LightGBMModel
 
         return LightGBMModel(params, seed)
+    if name == "xgboost":
+        from fraud_exp.models.xgboost_model import XGBoostModel
+
+        return XGBoostModel(params, seed)
+    if name == "catboost":
+        from fraud_exp.models.catboost_model import CatBoostModel
+
+        return CatBoostModel(params, seed)
+    if name == "logreg_embed":
+        from fraud_exp.models.neural.mlp_model import LogRegEmbedModel
+
+        return LogRegEmbedModel(params, seed)
+    if name == "mlp":
+        from fraud_exp.models.neural.mlp_model import MLPModel
+
+        return MLPModel(params, seed)
+    if name == "resnet_attn":
+        from fraud_exp.models.neural.mlp_model import ResNetAttnModel
+
+        return ResNetAttnModel(params, seed)
     raise ValueError(f"Unknown model '{name}'")

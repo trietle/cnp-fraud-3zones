@@ -2,7 +2,8 @@
 
 WARN = the K highest scores of each day among the rows that are not BLOCK. The model explains
 its own WARN rows, and a control of the same size drawn at random from the whole test set.
-LightGBM uses TreeSHAP, logreg_embed uses integrated gradients. Rows are not stratified by label.
+Trees (LightGBM, XGBoost, CatBoost) use TreeSHAP, networks use integrated gradients.
+Rows are not stratified by label.
 
 Example: uv run python scripts/xai_warn.py --model logreg_embed --seed 95
 Writes results/analysis/<run key>/xai_warn_metrics.csv and xai_warn_importance.npz.
@@ -32,7 +33,7 @@ from fraud_exp.xai.explain import (
 from fraud_exp.xai.warn import K_XAI, N_XAI_WARN, pick_warn_and_random
 from fraud_exp.zones import BLOCK_FPR, find_frozen, load_scores
 
-TREES = ("lightgbm",)
+TREES = ("lightgbm", "xgboost", "catboost")
 KS = (0, 1, 2, 5, 10, 20, 50)
 XAI_ROW_SEED = 0
 XW_SEED = XAI_ROW_SEED + 1
@@ -105,7 +106,7 @@ rows, imps = [], {}
 for sample, ix in (("warn", w_pick), ("random", r_pick)):
     X_ = X_all[ix]
     if is_tree:
-        attr = tree_shap(model.clf, ds_te.X.iloc[ix], name)
+        attr = tree_shap(model.clf, ds_te.X.iloc[ix], name, getattr(model, "cat_cols", None))
     else:
         attr = integrated_gradients(model.net, X_, base, steps=32, device=model.device)
     attr_feat = attr if is_tree else fold(attr, cols, pre.ind_src, order)

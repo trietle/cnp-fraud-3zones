@@ -1,0 +1,21 @@
+# CatBoost with native categoricals on the Tier 1 tree view, tuned params of the notebook.
+# Best params of Optuna study tier1_catboost_free_s95 (50 trials, trial 47, val PR AUC 0.6707).
+# max_ctr_complexity and border_count are not set: the 2x2 ablation showed that capping them
+# lowers validation PR AUC. task_type GPU is not bit identical between two runs, use CPU for that.
+# Override with model.params.task_type=CPU.
+name: catboost
+preprocess:
+  standardize: false
+  encoding: ordinal
+  impute: false
+  min_count: 5   # same rare bucket rule as the neural models and the notebooks
+params:
+  task_type: GPU
+  iterations: 5000
+  early_stopping_rounds: 100
+  bootstrap_type: Bayesian
+  depth: 10
+  learning_rate: 0.060717707561199874
+  l2_leaf_reg: 1.9936046639317972
+  random_strength: 0.15821466952563618
+  bagging_temperature: 0.2527795518909028

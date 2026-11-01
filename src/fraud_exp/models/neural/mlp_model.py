@@ -1,4 +1,4 @@
-"""Logistic regression on [category embeddings, numerics], trained with the native torch trainer."""
+"""ResearchModel wrapper for the plain MLP trained with the native PyTorch trainer."""
 
 from __future__ import annotations
 
@@ -8,40 +8,55 @@ from pathlib import Path
 import numpy as np
 
 from fraud_exp.models.base import FitResult
+from fraud_exp.models.neural.blocks import BlockNet
 from fraud_exp.models.neural.embed import EmbedNet, LinearHead
+from fraud_exp.models.neural.mlp import MLP, count_params
 from fraud_exp.training import torch_trainer as tt
 from fraud_exp.training.checkpointing import load_checkpoint, save_checkpoint
 
-
-def count_params(net) -> int:
-    return sum(p.numel() for p in net.parameters() if p.requires_grad)
+ARCH_KEYS = ("arch", "hidden_dims", "dropout", "batch_norm", "width", "depth", "attention",
+             "residual", "n_tokens", "heads", "emb_max_dim", "plr")
+BLOCK_KEYS = ("width", "depth", "dropout", "attention", "residual", "n_tokens", "heads")
 
 
 def build_net(arch: dict, in_dim: int):
-    """With arch["cards"] the first len(cards) input columns are category codes that go through
-    embeddings and in_dim counts all input columns. The body is a single linear layer."""
-    cards, n_ind = arch.get("cards") or [], arch.get("n_ind", 0)
-    if not cards:
-        return LinearHead(in_dim)
-    return EmbedNet(cards, in_dim - len(cards) - n_ind, LinearHead,
-                    arch.get("emb_max_dim", 32), n_ind, None)
+    """arch = "mlp" (hidden_dims), "blocks" (width/depth with attention/residual switches) or
+    "linear" (logistic regression). With arch["cards"] the first len(cards) input columns are
+    category codes that go through embeddings and in_dim counts all input columns."""
+    kind = arch.get("arch", "mlp")
+
+    def body(d_in: int):
+        if kind == "mlp":
+            return MLP(d_in, arch["hidden_dims"], arch["dropout"], arch["batch_norm"])
+        if kind == "blocks":
+            return BlockNet(d_in, **{k: arch[k] for k in BLOCK_KEYS if k in arch})
+        if kind == "linear":
+            return LinearHead(d_in)
+        raise ValueError(f"unknown arch {kind}")
+
+    cards, plr, n_ind = arch.get("cards") or [], arch.get("plr"), arch.get("n_ind", 0)
+    if not cards and not plr:
+        return body(in_dim)
+    return EmbedNet(cards, in_dim - len(cards) - n_ind, body, arch.get("emb_max_dim", 32),
+                    n_ind, plr)
 
 
-class LogRegEmbedModel:
-    name = "logreg_embed"
+class MLPModel:
+    name = "mlp"
+    default_arch: dict = {"arch": "mlp", "hidden_dims": [256, 128], "dropout": 0.1,
+                          "batch_norm": True}
 
     def __init__(self, params: dict, seed: int):
-        self.arch: dict = {}
+        self.arch = dict(self.default_arch)
+        self.arch.update({k: params[k] for k in ARCH_KEYS if k in params})
         names = {f.name for f in fields(tt.TrainerConfig)} - {"extra"}
-        unknown = set(params) - names - {"emb_max_dim"}
+        unknown = set(params) - names - set(ARCH_KEYS)
         if unknown:
-            raise ValueError(f"Unknown logreg_embed params: {sorted(unknown)}")
-        if "emb_max_dim" in params:
-            self.arch["emb_max_dim"] = params["emb_max_dim"]
+            raise ValueError(f"Unknown MLP params: {sorted(unknown)}")
         self.tcfg = tt.TrainerConfig(**{k: v for k, v in params.items() if k in names}, seed=seed)
         self.net = None
         self.device = None
-        self.callbacks: list = []
+        self.callbacks: list = []   # e.g. an Optuna pruning callback
         self.ckpt_path: Path | None = None
         self.resume = False
         self.ckpt_meta: dict = {}
@@ -84,9 +99,28 @@ class LogRegEmbedModel:
     def load(self, path: Path) -> None:
         ck = load_checkpoint(path / "model.pt")
         arch = dict(ck["arch"])
-        self.in_dim = arch.pop("in_dim")
+        in_dim = arch.pop("in_dim")
+        self.in_dim = in_dim
         self.arch = arch
-        self.net = build_net(arch, self.in_dim)
+        self.net = build_net(arch, in_dim)
         self.net.load_state_dict(ck["state_dict"])
         self.device = tt.resolve_device(self.tcfg.device)
         self.net.to(self.device)
+
+
+class ResNetAttnModel(MLPModel):
+    """Residual blocks with token self attention. Same trainer and I/O as the MLP.
+
+    Defaults to BlockNet with attention and residual both on. Any ARCH_KEYS can be overridden.
+    """
+
+    name = "resnet_attn"
+    default_arch = {"arch": "blocks", "width": 128, "depth": 3, "dropout": 0.1,
+                    "attention": True, "residual": True, "n_tokens": 8, "heads": 4}
+
+
+class LogRegEmbedModel(MLPModel):
+    """Logistic regression on [category embeddings, numerics], trained with the MLP trainer."""
+
+    name = "logreg_embed"
+    default_arch = {"arch": "linear"}

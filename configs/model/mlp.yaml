@@ -1,0 +1,28 @@
+# MLP with the same input as the ResNet: quantile numerics plus PLR embeddings. Params are the
+# best ones of Optuna study tier1_mlp_s95 (50 trials, 11 complete, trial 3, val AP 0.5960), tuned on this input.
+name: mlp
+preprocess:
+  standardize: true
+  encoding: ordinal
+  impute: true
+  min_count: 5
+  missing_indicator: true
+  log1p_cols: [TransactionAmt]   # skewed amount, log(1 + x) before scaling
+  numeric_transform: quantile
+params:
+  hidden_dims: [256, 128]
+  dropout: 0.23844338968110623
+  batch_norm: true
+  optimizer: adamw
+  lr: 0.0018692249381821325
+  weight_decay: 0.0025583915228569944
+  batch_size: 2048
+  max_epochs: 30
+  patience: 5
+  scheduler: none
+  grad_clip: 1.0
+  loss: bce
+  pos_weight: auto
+  amp: false
+  device: auto
+  plr: {k: 16, d: 4, sigma: 0.1}

@@ -1,0 +1,33 @@
+# Tier 1 plus quantile transform and PLR numeric embeddings (Gorishniy et al. 2022).
+# k, d and sigma are untuned defaults. Params are the untuned defaults of resnet_attn.yaml.
+name: resnet_attn
+preprocess:
+  standardize: true
+  encoding: ordinal
+  impute: true
+  min_count: 5
+  missing_indicator: true
+  log1p_cols: [TransactionAmt]   # skewed amount, log(1 + x) before scaling
+  numeric_transform: quantile
+params:
+  arch: blocks
+  width: 128
+  depth: 3
+  n_tokens: 8
+  heads: 4
+  attention: true
+  residual: true
+  dropout: 0.1
+  optimizer: adamw
+  lr: 0.001
+  weight_decay: 0.00001
+  batch_size: 2048
+  max_epochs: 30
+  patience: 5
+  scheduler: none
+  grad_clip: 1.0
+  loss: bce
+  pos_weight: auto
+  amp: false
+  device: auto
+  plr: {k: 16, d: 8, sigma: 0.1}
