@@ -1,0 +1,6 @@
+name: logreg
+preprocess:
+  standardize: true
+params:
+  C: 1.0
+  max_iter: 300

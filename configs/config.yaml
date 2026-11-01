@@ -1,0 +1,19 @@
+defaults:
+  - data: ieee_temporal
+  - model: logreg
+  - _self_
+
+stage: dev            # dev (no test access) or final (needs final_eval=true)
+final_eval: false
+experiment: zones
+variant: base
+seed: 0
+deterministic: true
+tracking_uri: sqlite:///mlflow.db
+artifact_root: null
+results_dir: results
+features:
+  use_time: false
+threshold:
+  strategy: max_f1    # fixed, max_f1, max_mcc, recall_at_precision, precision_at_recall
+  value: null
