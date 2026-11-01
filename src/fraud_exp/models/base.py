@@ -34,10 +34,10 @@ class ResearchModel(Protocol):
 def build_model(model_cfg: dict, seed: int) -> ResearchModel:
     name = model_cfg["name"]
     params = dict(model_cfg.get("params", {}))
-    if name == "logreg":
-        from fraud_exp.models.logreg import LogRegModel
+    if name == "logreg_embed":
+        from fraud_exp.models.neural.logreg_embed import LogRegEmbedModel
 
-        return LogRegModel(params, seed)
+        return LogRegEmbedModel(params, seed)
     if name == "lightgbm":
         from fraud_exp.models.lightgbm_model import LightGBMModel
 

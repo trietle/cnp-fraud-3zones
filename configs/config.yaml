@@ -1,6 +1,6 @@
 defaults:
   - data: ieee_temporal
-  - model: logreg
+  - model: logreg_embed
   - _self_
 
 stage: dev            # dev (no test access) or final (needs final_eval=true)

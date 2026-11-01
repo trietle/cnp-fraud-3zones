@@ -1,0 +1,27 @@
+# Logistic regression with the same input as the MLP and ResNet: quantile numerics, no PLR.
+# The standardized view (logreg_embed_t1) is not clipped. Test rows with extreme V columns (z up to
+# 1907 vs 172 on validation) pushed the logit up, so test FPR was 24x the 0.1% target and test PR AUC
+# fell from 0.358 to 0.166. Quantile bounds every numeric column. Params are the Optuna ones tuned on
+# this view (study tier1_logreg_embed_q_s95, 50 trials, val PR AUC 0.4111).
+name: logreg_embed
+preprocess:
+  standardize: true
+  encoding: ordinal
+  impute: true
+  min_count: 5
+  missing_indicator: true
+  log1p_cols: [TransactionAmt]   # skewed amount, log(1 + x) before scaling
+  numeric_transform: quantile
+params:
+  optimizer: adamw
+  lr: 0.0016126733081407007
+  weight_decay: 2.169622865253861e-06
+  batch_size: 2048
+  max_epochs: 30
+  patience: 5
+  scheduler: none
+  grad_clip: 1.0
+  loss: bce
+  pos_weight: auto
+  amp: false
+  device: auto

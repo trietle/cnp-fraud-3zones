@@ -24,10 +24,14 @@ Set `FRAUD_DATA_ROOT` to move the `datasets/` root elsewhere.
 ## Step 4: BLOCK / WARN / ALLOW zone analysis
 BLOCK = score at or above a threshold chosen on validation at FPR 0.1%. WARN = the K highest-scoring non-BLOCK transactions per day (daily review budget). ALLOW = the rest. Thresholds come from validation only.
 ```
-uv run python scripts/run_baseline.py model=logreg seed=95 experiment=zones stage=final final_eval=true
-uv run python scripts/analyze_zones.py --model logreg --seed 95
+uv run python scripts/run_baseline.py model=logreg_embed seed=95 experiment=zones stage=final final_eval=true
+uv run python scripts/analyze_zones.py --model logreg_embed --seed 95
 ```
 The final stage reads the test set once and logs the access in `results/test_access.log`. The analysis writes `results/analysis/<run key>/{recall_at_fpr,zones}.csv`.
 
-## Next steps (not implemented yet)
-WARN-zone XAI (SHAP).
+## Step 5: XAI on the WARN zone
+Explains up to 1000 WARN rows (K=300 per day) and a random control sample of the same size on the test set. `logreg_embed` uses integrated gradients, `lightgbm` uses TreeSHAP. Needs the dev and final runs of the same model.
+```
+uv run python scripts/xai_warn.py --model logreg_embed --seed 95
+```
+Writes `results/analysis/<run key>/xai_warn_metrics.csv` and `xai_warn_importance.npz`.

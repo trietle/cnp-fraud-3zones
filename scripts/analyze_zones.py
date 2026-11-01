@@ -4,7 +4,7 @@ Needs the dev run (validation scores) and the final run (test scores) of the sam
 No model is trained and no threshold is chosen on test. Writes CSV files to
 results/analysis/<run key>/.
 
-Example: uv run python scripts/analyze_zones.py --model logreg --seed 95
+Example: uv run python scripts/analyze_zones.py --model logreg_embed --seed 95
 """
 
 import argparse
@@ -21,7 +21,7 @@ from fraud_exp.experiments.config import load_config
 from fraud_exp.zones import BLOCK_FPR, FPR_TARGETS, K_GRID, find_frozen, load_scores
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--model", default="logreg")
+ap.add_argument("--model", default="logreg_embed")
 ap.add_argument("--variant", default="base")
 ap.add_argument("--seed", type=int, default=95)
 ap.add_argument("--results-dir", default="results")
