@@ -33,7 +33,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["scripts/download_ieee_cis.py"]
+extend-exclude = ["scripts/download_ieee_cis.py", "notebooks"]
 src = ["src", "scripts"]
 
 [tool.ruff.lint]

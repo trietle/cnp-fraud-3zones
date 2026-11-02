@@ -23,7 +23,7 @@ from optuna.trial import TrialState
 
 from fraud_exp.evaluation.metrics import evaluate
 from fraud_exp.experiments import layout, tracking
-from fraud_exp.experiments.runner import make_preprocessor
+from fraud_exp.experiments.runner import fit_preprocessor
 from fraud_exp.models.base import build_model
 from fraud_exp.seeding import seed_everything
 from fraud_exp.training.callbacks import Callback
@@ -172,7 +172,7 @@ def run_hpo(cfg: dict, hpo: dict, train_frame, val_frame) -> dict:
     artifact_root = (cfg.get("artifact_root")
                      or layout.mlflow_artifact_root(cfg.get("out_root"), cfg.get("run_suffix")))
     study = make_study(cfg, hpo, out)
-    pre = make_preprocessor(cfg).fit(train_frame)
+    pre = fit_preprocessor(cfg, train_frame)
     train, val = pre.transform(train_frame, "train"), pre.transform(val_frame, "val")
     sname = study_name(cfg, hpo)
     tags = {"stage": "hpo", "model": cfg["model"]["name"], "variant": cfg["variant"],

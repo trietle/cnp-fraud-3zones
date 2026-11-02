@@ -15,11 +15,11 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from fraud_exp.data.loading import load_split_frame, resolve_data_root
+from fraud_exp.data.loading import load_fingerprint, load_split_frame, resolve_data_root
 from fraud_exp.evaluation.thresholds import select_threshold
 from fraud_exp.experiments.config import load_config
 from fraud_exp.experiments.layout import load_model, merge_rows, seed_dir
-from fraud_exp.experiments.runner import make_preprocessor
+from fraud_exp.experiments.runner import fit_preprocessor
 from fraud_exp.models.base import build_model
 from fraud_exp.seeding import seed_everything
 from fraud_exp.xai.explain import (
@@ -66,7 +66,9 @@ def fold(attr: np.ndarray, names: list[str], ind_src: dict, order: list[str]) ->
 d_out = seed_dir(a.seed, a.out_root, a.run_suffix)
 out = d_out / "metrics"
 cfg = load_config([f"model={name}", f"seed={a.seed}"])
-pre = make_preprocessor(cfg).fit(train)
+cfg.update(_dataset_id=load_fingerprint(split_dir).get("id", "unknown"),   # key of the prep cache
+           out_root=a.out_root, run_suffix=a.run_suffix)
+pre = fit_preprocessor(cfg, train)
 model = build_model(cfg["model"], a.seed)
 load_model(model, name, d_out)
 ds_tr, ds_te = pre.transform(train, "train"), pre.transform(test, "test")

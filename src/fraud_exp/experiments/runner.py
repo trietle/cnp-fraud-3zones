@@ -19,6 +19,7 @@ from pathlib import Path
 import mlflow
 import numpy as np
 
+from fraud_exp.data import prep_cache
 from fraud_exp.data.preprocessing import Preprocessor
 from fraud_exp.evaluation.metrics import evaluate
 from fraud_exp.evaluation.thresholds import freeze, select_threshold
@@ -29,7 +30,7 @@ from fraud_exp.seeding import seed_everything
 
 log = logging.getLogger(__name__)
 NON_IDENTITY_KEYS = ("stage", "final_eval", "resume", "_dataset_id", "out_root", "run_suffix",
-                     "tracking_uri", "artifact_root")
+                     "tracking_uri", "artifact_root", "prep_cache", "force_preprocess")
 
 
 def cfg_hash(cfg: dict) -> str:
@@ -60,7 +61,21 @@ def make_preprocessor(cfg: dict) -> Preprocessor:
                         missing_indicator=pc.get("missing_indicator", False),
                         numeric_transform=pc.get("numeric_transform", "standard"),
                         log1p_cols=list(pc.get("log1p_cols", [])),
+                        prep_seed=int(cfg.get("prep_seed", 95)),
                         drop_regex=list(cfg.get("features", {}).get("drop_regex", [])))
+
+
+def fit_preprocessor(cfg: dict, train_frame):
+    """Fitted preprocessor. It is read from the prep_tier1 cache when the data and settings match.
+
+    The cache is off when prep_cache is false or when the dataset id is unknown.
+    force_preprocess=true deletes the cache entry of this key and builds it again.
+    """
+    root = (layout.prep_dir(cfg.get("out_root"), cfg.get("run_suffix"))
+            if cfg.get("prep_cache", True) else None)
+    return prep_cache.prepare(make_preprocessor(cfg), train_frame, root,
+                              str(cfg.get("_dataset_id", "unknown")),
+                              bool(cfg.get("force_preprocess", False)))
 
 
 def run_experiment(
@@ -97,7 +112,7 @@ def run_experiment(
         if fingerprint:
             mlflow.log_dict(fingerprint, "dataset_fingerprint.json")
 
-        pre = make_preprocessor(cfg).fit(train_frame)
+        pre = fit_preprocessor(cfg, train_frame)
         model = build_model(cfg["model"], seed)
         if stage == "dev":
             out = _dev(cfg, model, pre, train_frame, val_frame, d, frozen, run)

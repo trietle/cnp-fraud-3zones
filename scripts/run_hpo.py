@@ -12,7 +12,7 @@ import sys
 
 from omegaconf import OmegaConf
 
-from fraud_exp.data.loading import load_split_frame, resolve_data_root
+from fraud_exp.data.loading import load_fingerprint, load_split_frame, resolve_data_root
 from fraud_exp.experiments.config import CONFIG_DIR, load_config
 from fraud_exp.experiments.hpo import override_string, run_hpo
 
@@ -27,6 +27,7 @@ def main() -> None:
     hpo = OmegaConf.to_container(OmegaConf.merge(hpo_cfg, OmegaConf.from_dotlist(hpo_over)))
     d = cfg["data"]
     split_dir = resolve_data_root(d["data_root"]) / d["split_subdir"]
+    cfg["_dataset_id"] = load_fingerprint(split_dir).get("id", "unknown")   # key of the prep cache
     train, val = load_split_frame(split_dir, "train"), load_split_frame(split_dir, "val")
     summary = run_hpo(cfg, hpo, train, val)
     print(json.dumps(summary, indent=2))

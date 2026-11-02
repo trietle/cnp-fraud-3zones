@@ -32,6 +32,7 @@ All inputs and outputs follow one folder structure. The default root is on the l
     plots/
     logs/      test_access.log
     hpo/       Optuna study databases, <study>_trials.csv and <study>_summary.json
+  prep_tier1/<key>/                       preprocessing cache, shared by all seeds
   tier1_multiseed/                        files that pool several seeds
 ```
 
@@ -87,7 +88,7 @@ The output goes to `<OUT_ROOT>/datasets/processed/temporal_80_10_10/`. It holds 
 
 ## Step 2b: tune the hyperparameters (optional)
 
-The configs in `configs/model/` already hold the tuned values, so this step is only needed to repeat or extend the search. It needs the package `optuna==5.0.0`, which is not in `uv.lock` yet. Add it with `uv add optuna==5.0.0` and check that no other version changes.
+The configs in `configs/model/` already hold the tuned values, so this step is only needed to repeat or extend the search. The header of each model config names the Optuna study that produced its values. The package `optuna==5.0.0` is part of `uv.lock`, so `uv sync --inexact` installs it.
 
 ```
 uv run python scripts/run_hpo.py model=<name> seed=95 experiment=zones
@@ -118,6 +119,7 @@ The dev stage never reads the test set. It fits the model on train, applies earl
 Some notes on this command:
 
 - The value `experiment=zones` only names the MLflow experiment. It does not change the training.
+- The preprocessing is fitted on train once and cached in `prep_tier1/`, so all seeds and all runs of a model share it. The quantile step uses the fixed seed `prep_seed=95`, so the training seed does not change the features. The cache key holds the dataset id, the preprocessing settings and the library versions, so a change of any of them builds a new entry. Use `prep_cache=false` to switch the cache off and `force_preprocess=true` to rebuild the entry. The test array is written to the cache only in the final stage.
 - Overrides use Hydra syntax, for example `threshold.strategy=max_mcc`.
 - CatBoost uses the GPU by default, and GPU runs are not bit identical. For exact reproducibility add `model.params.task_type=CPU`.
 - To browse the runs, start `uv run mlflow ui --backend-store-uri sqlite:///fraud_baselines_out_cli/mlflow.db`.

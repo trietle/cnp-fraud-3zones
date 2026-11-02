@@ -8,7 +8,9 @@ encoding="ordinal" (Tier 1): categoricals become integer codes 1..K by train fre
                   standardized. Dataset.cat_cardinalities lists the embedding table sizes.
     missing_indicator  adds one 0/1 column per distinct train missingness pattern of the numeric
                   columns (impute=True only). They are placed last and never scaled.
-    numeric_transform="quantile" maps numerics to a normal distribution with train quantiles.
+    numeric_transform="quantile" maps numerics to a normal distribution with train quantiles. The
+                quantile subsample uses random_state=prep_seed (95), the same for every train seed.
+    Categorical columns keep the column order of the data.
     log1p_cols  numeric columns that get log(1 + x) after imputation and before scaling. Meant for
                 skewed positive columns such as TransactionAmt. Trees do not need it.
 """
@@ -39,6 +41,7 @@ class Preprocessor:
     missing_indicator: bool = False
     numeric_transform: str = "standard"   # standard (uses `standardize`) or quantile
     log1p_cols: list[str] = field(default_factory=list)
+    prep_seed: int = 95           # quantile subsample seed, fixed for all train seeds
     extra_categorical: list[str] = field(default_factory=lambda: list(DEFAULT_EXTRA_CAT))
     cat_cols: list[str] = field(default_factory=list)
     num_cols: list[str] = field(default_factory=list)
@@ -74,9 +77,10 @@ class Preprocessor:
         if self.drop_regex:
             pats = [re.compile(r) for r in self.drop_regex]
             cols = [c for c in cols if not any(p.fullmatch(c) for p in pats)]
-        obj = [c for c in cols if train[c].dtype == object or str(train[c].dtype) == "str"]
-        extra = [c for c in self.extra_categorical if c in cols and c not in obj]
-        self.cat_cols = obj + extra
+        obj = {c for c in cols if train[c].dtype == object or str(train[c].dtype) == "str"}
+        extra = set(self.extra_categorical)
+        # Categorical columns keep the column order of the data, as in the Colab notebook.
+        self.cat_cols = [c for c in cols if c in obj or c in extra]
         if self.encoding not in ("frequency", "ordinal"):
             raise ValueError(f"unknown encoding {self.encoding}")
         self.freq, self.codes = {}, {}
@@ -113,7 +117,7 @@ class Preprocessor:
             enc = self._encode(train)[self.num_cols]
             self.quantile = QuantileTransformer(
                 n_quantiles=1000, output_distribution="normal", subsample=200_000,
-                random_state=0).fit(enc.to_numpy())
+                random_state=self.prep_seed).fit(enc.to_numpy())
         elif self.standardize:
             enc = self._encode(train)[self._scaled_cols()]
             self.means = enc.mean().to_dict()
@@ -138,7 +142,7 @@ class Preprocessor:
         for c in self.num_cols:
             v = df[c].fillna(self.medians[c]) if self.impute else df[c]
             if c in self.log1p_cols:
-                v = np.log1p(v.clip(lower=0))
+                v = np.log1p(v.astype("float32").clip(lower=0))   # float32 as in the notebook
             out[c] = v.astype("float32").to_numpy()
         for name, src in self.ind_src.items():
             out[name] = df[src].isna().astype("float32").to_numpy()
@@ -154,6 +158,10 @@ class Preprocessor:
         elif self.standardize:
             for c in self._scaled_cols():
                 X[c] = ((X[c] - self.means[c]) / self.stds[c]).astype("float32")
+        return self.dataset(X, df, name)
+
+    def dataset(self, X: pd.DataFrame, df: pd.DataFrame, name: str = "") -> Dataset:
+        """Wrap transformed features X of the rows df. Also used when X comes from the cache."""
         return Dataset(X=X, y=df[TARGET].to_numpy(), ids=df[ID_COL].to_numpy(), name=name,
                        cat_cardinalities=self.cat_cardinalities,
                        n_indicators=len(self.ind_cols),
