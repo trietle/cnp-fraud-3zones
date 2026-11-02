@@ -1,4 +1,6 @@
 # Tier 1 for trees: raw features, NaN kept natively, categoricals as ordinal codes.
+# HPO: Optuna study tier1_xgboost_s95 (config configs/hpo/xgboost.yaml, TPE sampler seed 95,
+# median pruner, 50 trials, 24 complete and 26 pruned). Best trial 36, val PR AUC 0.6379.
 name: xgboost
 preprocess:
   standardize: false

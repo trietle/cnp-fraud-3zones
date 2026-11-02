@@ -1,4 +1,6 @@
 # LightGBM on raw features: NaN kept natively, categoricals as ordinal codes.
+# HPO: Optuna study tier1_lightgbm_s95 (config configs/hpo/lightgbm.yaml, TPE sampler seed 95,
+# median pruner, 50 trials, 14 complete and 36 pruned). Best trial 3, val PR AUC 0.6231.
 name: lightgbm
 preprocess:
   standardize: false
@@ -7,6 +9,7 @@ preprocess:
   min_count: 5   # same rare bucket rule as the neural models and the notebooks
 params:
   device_type: cpu
+  deterministic: true
   n_estimators: 5000
   early_stopping_rounds: 100
   learning_rate: 0.025598781738868166

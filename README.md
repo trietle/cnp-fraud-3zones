@@ -31,6 +31,7 @@ All inputs and outputs follow one folder structure. The default root is on the l
                xai_warn_metrics.csv, xai_warn_importance.npz
     plots/
     logs/      test_access.log
+    hpo/       Optuna study databases, <study>_trials.csv and <study>_summary.json
   tier1_multiseed/                        files that pool several seeds
 ```
 
@@ -83,6 +84,19 @@ uv run python scripts/prepare_data.py --force
 The first command creates the split. The second command overwrites an existing split. Without `--force` the script refuses to overwrite.
 
 The output goes to `<OUT_ROOT>/datasets/processed/temporal_80_10_10/`. It holds `train.csv`, `val.csv`, `test.csv` and `fingerprint.json`. The split has 472,432 train rows, 59,054 validation rows and 59,054 test rows. The test set covers 22 days.
+
+## Step 2b: tune the hyperparameters (optional)
+
+The configs in `configs/model/` already hold the tuned values, so this step is only needed to repeat or extend the search. It needs the package `optuna==5.0.0`, which is not in `uv.lock` yet. Add it with `uv add optuna==5.0.0` and check that no other version changes.
+
+```
+uv run python scripts/run_hpo.py model=<name> seed=95 experiment=zones
+uv run python scripts/run_hpo.py model=lightgbm seed=95 hpo.n_trials=10
+```
+
+The search spaces are in `configs/hpo/<name>.yaml`. The sampler is TPE with seed 95 and the pruner is a median pruner. The budget is 50 trials in total, and the objective is the PR AUC on validation. The test set is never read. A repeated command resumes the study and runs only the missing trials. The study database, the trial table and the summary go to `tier1_seed_<seed>/hpo/`. At the end, the script prints the overrides that reproduce the best trial in the dev stage. To keep the result, copy the values into `configs/model/<name>.yaml`.
+
+CatBoost on the GPU cannot be pruned, so each trial runs to its early stopping point.
 
 ## Step 3: train a model (dev stage)
 

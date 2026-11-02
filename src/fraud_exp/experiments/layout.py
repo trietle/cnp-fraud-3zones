@@ -73,6 +73,13 @@ def seed_dir(seed: int, out_root: str | None = None, run_suffix: str | None = No
     return d
 
 
+def hpo_dir(seed: int, out_root: str | None = None, run_suffix: str | None = None) -> Path:
+    """Optuna study databases, trial tables and summaries of one seed."""
+    d = seed_dir(seed, out_root, run_suffix) / "hpo"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def agg_dir(out_root: str | None = None, run_suffix: str | None = None) -> Path:
     d = drive_root(out_root, run_suffix) / "tier1_multiseed"
     d.mkdir(parents=True, exist_ok=True)

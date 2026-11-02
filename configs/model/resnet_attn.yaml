@@ -1,5 +1,7 @@
-# Tier 1 plus quantile and PLR with the best params of Optuna study tier1_resnet_attn_s95
-# (50 trials, 19 complete, trial 38, val AP 0.6039). plr d was searched, k and sigma are untuned defaults.
+# Tier 1 plus quantile and PLR numeric embeddings.
+# HPO: Optuna study tier1_resnet_attn_s95 (config configs/hpo/resnet_attn.yaml, TPE sampler seed 95,
+# median pruner, 50 trials, 19 complete and 31 pruned). Best trial 38, val PR AUC 0.6039.
+# plr d was searched, k and sigma are untuned defaults.
 name: resnet_attn
 preprocess:
   standardize: true

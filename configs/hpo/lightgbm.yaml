@@ -1,0 +1,17 @@
+study: tier1_lightgbm_s{seed}
+# Budget: n_trials is the TOTAL finished trials per study. Resuming only adds the missing ones.
+n_trials: 50
+timeout: null
+sampler_seed: 95
+prune: true
+report_every: 25
+pruner_startup: 5
+pruner_warmup: 50    # steps are iterations for GBDT
+space:
+  num_leaves: {type: int, low: 15, high: 255, log: true}
+  learning_rate: {type: float, low: 0.01, high: 0.2, log: true}
+  min_child_samples: {type: int, low: 10, high: 200, log: true}
+  subsample: {type: float, low: 0.5, high: 1.0}
+  colsample_bytree: {type: float, low: 0.3, high: 1.0}
+  reg_lambda: {type: float, low: 0.0001, high: 10.0, log: true}
+  reg_alpha: {type: float, low: 0.0001, high: 10.0, log: true}

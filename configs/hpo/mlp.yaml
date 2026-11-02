@@ -1,0 +1,14 @@
+study: tier1_mlp_s{seed}
+n_trials: 50
+timeout: null
+sampler_seed: 95
+prune: true
+pruner_startup: 5
+pruner_warmup: 3     # steps are epochs for the MLP
+space:
+  hidden_dims: {type: categorical, choices: ["128", "256x128", "512x256", "512x256x128"]}
+  dropout: {type: float, low: 0.0, high: 0.5}
+  lr: {type: float, low: 0.0001, high: 0.01, log: true}
+  weight_decay: {type: float, low: 0.000001, high: 0.01, log: true}
+  batch_size: {type: categorical, choices: [1024, 2048, 4096]}
+  plr_d: {type: categorical, choices: [2, 4, 8]}   # PLR width per feature. Needs a model with a plr block (mlp, resnet_attn)

@@ -1,0 +1,19 @@
+study: tier1_resnet_attn_s{seed}
+# Same budget and sampler seed as the MLP study so the two are comparable.
+# width / n_tokens must give a token size divisible by heads. All choices below do.
+n_trials: 50
+timeout: null
+sampler_seed: 95
+prune: true
+pruner_startup: 5
+pruner_warmup: 3     # steps are epochs
+space:
+  width: {type: categorical, choices: [64, 128, 256]}
+  depth: {type: int, low: 1, high: 4}
+  n_tokens: {type: categorical, choices: [4, 8]}
+  heads: {type: categorical, choices: [2, 4]}
+  dropout: {type: float, low: 0.0, high: 0.5}
+  lr: {type: float, low: 0.0001, high: 0.01, log: true}
+  weight_decay: {type: float, low: 0.000001, high: 0.01, log: true}
+  batch_size: {type: categorical, choices: [1024, 2048, 4096]}
+  plr_d: {type: categorical, choices: [2, 4, 8]}   # PLR width per feature. Needs a model with a plr block (mlp, resnet_attn)

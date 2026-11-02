@@ -146,7 +146,7 @@ def fit(model, Xtr: np.ndarray, ytr: np.ndarray, Xva: np.ndarray, yva: np.ndarra
     g = torch.Generator().manual_seed(cfg.seed)
     loader = DataLoader(
         TensorDataset(torch.from_numpy(np.array(Xtr)), torch.from_numpy(ytr.astype(np.float32))),
-        batch_size=cfg.batch_size, shuffle=True, generator=g, drop_last=True,
+        batch_size=cfg.batch_size, shuffle=True, generator=g,
         num_workers=cfg.num_workers, worker_init_fn=worker_init_fn,
         pin_memory=device.type == "cuda")
     stopper = EarlyStopping("val_average_precision", cfg.patience)

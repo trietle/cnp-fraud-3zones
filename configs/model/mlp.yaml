@@ -1,5 +1,6 @@
-# MLP with the same input as the ResNet: quantile numerics plus PLR embeddings. Params are the
-# best ones of Optuna study tier1_mlp_s95 (50 trials, 11 complete, trial 3, val AP 0.5960), tuned on this input.
+# MLP with the same input as the ResNet: quantile numerics plus PLR embeddings.
+# HPO: Optuna study tier1_mlp_s95 (config configs/hpo/mlp.yaml, TPE sampler seed 95, median pruner,
+# 50 trials, 11 complete and 39 pruned). Best trial 3, val PR AUC 0.5960. plr d was searched.
 name: mlp
 preprocess:
   standardize: true

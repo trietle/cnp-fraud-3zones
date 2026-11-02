@@ -1,0 +1,20 @@
+study: tier1_catboost_free_s{seed}
+# Same budget and sampler seed as the other studies so they are comparable.
+# max_ctr_complexity and border_count stay at CatBoost defaults, same as configs/model/catboost.yaml.
+# Trial 0 is the untuned baseline (enqueue_trial), so the tuned result cannot fall below it on validation.
+baseline_trial: {depth: 8, learning_rate: 0.05, l2_leaf_reg: 3.0, random_strength: 1.0, bagging_temperature: 1.0}
+# Study name tier1_catboost_free_s95. The first run used s42. The old tier1_catboost_s42 had the memory settings fixed.
+# Pruning steps are boosting iterations. The PRAUC metric is computed every report_every iterations.
+n_trials: 50
+timeout: null
+sampler_seed: 95
+prune: true
+pruner_startup: 5
+pruner_warmup: 200    # steps are iterations. Optuna prunes only from step 200, so the report at 100 is never pruned
+report_every: 100
+space:
+  depth: {type: int, low: 4, high: 10}
+  learning_rate: {type: float, low: 0.01, high: 0.2, log: true}
+  l2_leaf_reg: {type: float, low: 1.0, high: 30.0, log: true}
+  random_strength: {type: float, low: 0.1, high: 10.0, log: true}
+  bagging_temperature: {type: float, low: 0.0, high: 1.0}

@@ -1,0 +1,251 @@
+"""Optuna hyperparameter optimization. Sees train and validation data only.
+
+Budget semantics: hpo.n_trials is the TOTAL number of finished trials (complete, pruned
+or failed) in the study. Re-running a study resumes it and only adds the missing trials.
+Objective: validation average precision of the best iteration or epoch.
+Pruning: MLP and ResNet attention report validation AP per epoch. LightGBM reports validation AP
+and XGBoost reports validation aucpr every `report_every` iterations. Pruner compares like with
+like because every trial reports the same metric at the same step.
+
+Files: the study database, the trial table and the summary go to <results>/tier1_seed_<seed>/hpo/
+(see experiments/layout.py). The MLflow runs follow OUT_ROOT and RUN_SUFFIX like the other stages.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+import mlflow
+import optuna
+from optuna.trial import TrialState
+
+from fraud_exp.evaluation.metrics import evaluate
+from fraud_exp.experiments import layout, tracking
+from fraud_exp.experiments.runner import make_preprocessor
+from fraud_exp.models.base import build_model
+from fraud_exp.seeding import seed_everything
+from fraud_exp.training.callbacks import Callback
+
+log = logging.getLogger(__name__)
+FINISHED = (TrialState.COMPLETE, TrialState.PRUNED, TrialState.FAIL)
+
+
+def suggest(trial: optuna.Trial, space: dict) -> dict:
+    """Turn a search-space spec into concrete parameters."""
+    out = {}
+    for name, spec in space.items():
+        kind, lg = spec["type"], spec.get("log", False)
+        if kind == "float":
+            out[name] = trial.suggest_float(name, spec["low"], spec["high"], log=lg)
+        elif kind == "int":
+            out[name] = trial.suggest_int(name, spec["low"], spec["high"], log=lg)
+        elif kind == "categorical":
+            out[name] = trial.suggest_categorical(name, spec["choices"])
+        else:
+            raise ValueError(f"unknown space type {kind} for {name}")
+    if isinstance(out.get("hidden_dims"), str):   # "256x128" -> [256, 128]
+        out["hidden_dims"] = [int(h) for h in out["hidden_dims"].split("x")]
+    return out
+
+
+def apply_params(base: dict, params: dict) -> dict:
+    """Merge suggested parameters into the model parameters.
+
+    `plr_d` is the PLR width per numeric feature. It goes into the nested plr dict (k and sigma stay
+    as configured), so a search can shrink the embedding without redefining the whole plr block.
+    """
+    merged = {**base, **{k: v for k, v in params.items() if k != "plr_d"}}
+    if "plr_d" in params:
+        if not base.get("plr"):
+            raise ValueError("plr_d is in the search space but the model has no plr block")
+        merged["plr"] = {**base["plr"], "d": params["plr_d"]}
+    return merged
+
+
+class OptunaEpochPruner(Callback):
+    def __init__(self, trial: optuna.Trial):
+        self.trial = trial
+
+    def on_epoch_end(self, epoch, metrics, model) -> bool:
+        self.trial.report(metrics["val_average_precision"], epoch)
+        if self.trial.should_prune():
+            raise optuna.TrialPruned()
+        return False
+
+
+def lgbm_pruning_callback(trial: optuna.Trial, every: int):
+    def cb(env):
+        it = env.iteration + 1
+        if it % every == 0:
+            value = next(v for _, name, v, _ in env.evaluation_result_list
+                         if name == "average_precision")
+            trial.report(value, it)
+            if trial.should_prune():
+                raise optuna.TrialPruned()
+    cb.order = 40
+    return cb
+
+
+def xgb_pruning_callback(trial: optuna.Trial, every: int):
+    import xgboost as xgb
+
+    class _Cb(xgb.callback.TrainingCallback):
+        def after_iteration(self, model, epoch, evals_log):
+            it = epoch + 1
+            if it % every == 0:
+                trial.report(evals_log["validation_0"]["aucpr"][-1], it)
+                if trial.should_prune():
+                    raise optuna.TrialPruned()
+            return False
+
+    return _Cb()
+
+
+class CatBoostPruner:
+    """CatBoost callback. Stops training when the trial should be pruned, then finish() raises.
+
+    CatBoost cannot propagate an exception out of its callback, so the stop is a return value.
+    """
+
+    def __init__(self, trial: optuna.Trial, every: int):
+        self.trial, self.every, self.pruned = trial, every, False
+
+    def after_iteration(self, info) -> bool:
+        it = info.iteration + 1
+        vals = info.metrics.get("validation", {}).get("PRAUC")
+        if it % self.every == 0 and vals:
+            self.trial.report(float(vals[-1]), it)
+            if self.trial.should_prune():
+                self.pruned = True
+                return False
+        return True
+
+    def finish(self) -> None:
+        if self.pruned:
+            raise optuna.TrialPruned()
+
+
+def attach_pruner(model, trial: optuna.Trial, every: int) -> None:
+    if model.name in ("mlp", "resnet_attn", "logreg_embed"):
+        model.callbacks = [OptunaEpochPruner(trial)]
+    elif model.name == "logreg":
+        return   # one fit per trial, nothing to prune
+    elif model.name == "lightgbm":
+        model.callbacks = [lgbm_pruning_callback(trial, every)]
+    elif model.name == "xgboost":
+        model.callbacks = [xgb_pruning_callback(trial, every)]
+    elif model.name == "catboost":
+        model.callbacks = [CatBoostPruner(trial, every)]
+    else:
+        raise ValueError(f"Pruning not supported for {model.name}")
+
+
+def study_name(cfg: dict, hpo: dict) -> str:
+    """The key `study` of the hpo config is a template, for example tier1_lightgbm_s{seed}."""
+    if hpo.get("study"):
+        return hpo["study"].format(seed=cfg["seed"])
+    return f"{cfg['experiment']}_{cfg['model']['name']}_{cfg['variant']}_s{cfg['seed']}"
+
+
+def make_study(cfg: dict, hpo: dict, optuna_dir: Path) -> optuna.Study:
+    name = study_name(cfg, hpo)
+    sampler = optuna.samplers.TPESampler(seed=hpo["sampler_seed"])
+    pruner = (optuna.pruners.MedianPruner(n_startup_trials=hpo.get("pruner_startup", 5),
+                                          n_warmup_steps=hpo.get("pruner_warmup", 2))
+              if hpo.get("prune", True) else optuna.pruners.NopPruner())
+    study = optuna.create_study(study_name=name, storage=f"sqlite:///{optuna_dir / (name + '.db')}",
+                                direction="maximize", sampler=sampler, pruner=pruner,
+                                load_if_exists=True)
+    if hpo.get("baseline_trial") and not study.trials:   # trial 0 is the untuned baseline
+        study.enqueue_trial(hpo["baseline_trial"])
+    return study
+
+
+def run_hpo(cfg: dict, hpo: dict, train_frame, val_frame) -> dict:
+    """Run or resume a study. There is deliberately no test data argument."""
+    seed_everything(cfg["seed"], cfg.get("deterministic", True))
+    out = layout.hpo_dir(cfg["seed"], cfg.get("out_root"), cfg.get("run_suffix"))
+    tracking_uri = cfg.get("tracking_uri") or layout.mlflow_uri(cfg.get("out_root"),
+                                                                 cfg.get("run_suffix"))
+    artifact_root = (cfg.get("artifact_root")
+                     or layout.mlflow_artifact_root(cfg.get("out_root"), cfg.get("run_suffix")))
+    study = make_study(cfg, hpo, out)
+    pre = make_preprocessor(cfg).fit(train_frame)
+    train, val = pre.transform(train_frame, "train"), pre.transform(val_frame, "val")
+    sname = study_name(cfg, hpo)
+    tags = {"stage": "hpo", "model": cfg["model"]["name"], "variant": cfg["variant"],
+            "seed": cfg["seed"], "study": sname}
+
+    with tracking.start_run(tracking_uri, cfg["experiment"], f"hpo/{sname}", tags,
+                            artifact_root=artifact_root) as parent:
+        tracking.log_params({"hpo": {k: v for k, v in hpo.items() if k != "space"},
+                             "space": hpo["space"], "model": cfg["model"]})
+
+        def objective(trial: optuna.Trial) -> float:
+            # same start for every trial
+            seed_everything(cfg["seed"], cfg.get("deterministic", True))
+            params = suggest(trial, hpo["space"])
+            mcfg = {**cfg["model"], "params": apply_params(cfg["model"].get("params", {}), params)}
+            model = build_model(mcfg, cfg["seed"])
+            attach_pruner(model, trial, hpo.get("report_every", 25))
+            name = f"hpo/{sname}/trial{trial.number:03d}"
+            with tracking.start_run(tracking_uri, cfg["experiment"], name,
+                                    {**tags, "trial": trial.number}, nested=True,
+                                    artifact_root=artifact_root):
+                tracking.log_params({"trial_params": params})
+                try:
+                    fit = model.fit(train, val, cfg)
+                    ap = evaluate(val.y, model.predict_proba(val.X))["average_precision"]
+                except optuna.TrialPruned:
+                    mlflow.set_tag("trial_state", "PRUNED")
+                    raise
+                except Exception as e:
+                    log.exception("trial %d failed", trial.number)
+                    mlflow.set_tag("trial_state", "FAIL")
+                    mlflow.set_tag("error", f"{type(e).__name__}: {e}"[:250])
+                    raise
+                mlflow.set_tag("trial_state", "COMPLETE")
+                tracking.log_metrics({"val_average_precision": ap, "n_params": fit.n_params or 0,
+                                      "train_seconds": fit.train_seconds,
+                                      "best_iteration": fit.best_iteration or 0})
+                return ap
+
+        done = sum(t.state in FINISHED for t in study.trials)
+        remaining = max(hpo["n_trials"] - done, 0)
+        log.info("study %s: %d finished, running %d more", sname, done, remaining)
+        if remaining:
+            study.optimize(objective, n_trials=remaining, timeout=hpo.get("timeout"),
+                           catch=(Exception,))
+
+        counts = {s.name.lower(): sum(t.state == s for t in study.trials) for s in FINISHED}
+        if counts["complete"] == 0:
+            raise RuntimeError(f"Study {sname} has no completed trials: {counts}")
+        summary = {"study": sname, "model": cfg["model"]["name"], "variant": cfg["variant"],
+                   "seed": cfg["seed"], "budget_n_trials": hpo["n_trials"],
+                   "timeout": hpo.get("timeout"), "sampler_seed": hpo["sampler_seed"],
+                   "pruner": "median" if hpo.get("prune", True) else "none",
+                   **{f"n_{k}": v for k, v in counts.items()},
+                   "best_value": study.best_value, "best_trial": study.best_trial.number,
+                   "best_params": study.best_params, "objective": "val_average_precision",
+                   "mlflow_run_id": parent.info.run_id}
+        (out / f"{sname}_summary.json").write_text(json.dumps(summary, indent=2))
+        study.trials_dataframe().to_csv(out / f"{sname}_trials.csv", index=False)
+        mlflow.log_dict(summary, "hpo_summary.json")
+        mlflow.log_artifact(str(out / f"{sname}_trials.csv"))
+        tracking.log_metrics({"best_val_average_precision": summary["best_value"],
+                              **{f"n_{k}": v for k, v in counts.items()}})
+        return summary
+
+
+def override_string(summary: dict) -> str:
+    """Hydra overrides that reproduce the best configuration in a dev run."""
+    parts = []
+    for k, v in summary["best_params"].items():
+        if k == "hidden_dims" and isinstance(v, str):
+            v = "[" + ",".join(v.split("x")) + "]"
+        if v is None:
+            v = "null"
+        parts.append(f"model.params.{'plr.d' if k == 'plr_d' else k}={v}")
+    return " ".join(parts)
