@@ -78,3 +78,12 @@ def freeze(selection: dict, path: Path, run_info: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({**selection, **run_info}, indent=2))
     return path
+
+
+def threshold_at_fpr(y, p, target: float) -> float:
+    """Lowest threshold whose false positive rate on (y, p) is <= target.
+
+    Call with VALIDATION data only. Same rule as the strategy recall_at_fpr of select_threshold.
+    """
+    fpr, _, thr = roc_curve(y, p)
+    return float(thr[np.searchsorted(fpr, target, side="right") - 1])

@@ -30,12 +30,10 @@ from fraud_exp.xai.explain import (
     stability,
     tree_shap,
 )
-from fraud_exp.xai.warn import K_XAI, N_XAI_WARN, pick_warn_and_random
+from fraud_exp.xai.warn import K_XAI, KS, N_XAI_WARN, XAI_ROW_SEED, pick_warn_and_random
 from fraud_exp.zones import BLOCK_FPR, load_scores
 
 TREES = ("lightgbm", "xgboost", "catboost")
-KS = (0, 1, 2, 5, 10, 20, 50)
-XAI_ROW_SEED = 0
 XW_SEED = XAI_ROW_SEED + 1
 
 ap = argparse.ArgumentParser()

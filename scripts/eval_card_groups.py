@@ -1,0 +1,81 @@
+"""Evaluation by four card groups on the test set, for every seed.
+
+Groups: known fraud card, seen with no fraud, new card, and rows without a uid. They read labels
+to describe results and never feed a model. Thresholds come from validation only.
+The printed row and fraud counts are checked against the counts of the reference experiments.
+If a line says DIFFERENT, the split or the uid rule differs and the tables must not be used.
+Writes by_card_group.csv to <OUT_ROOT>_<suffix>/tier1_multiseed/.
+
+Example: uv run python scripts/eval_card_groups.py --seeds 95 96 97 98 99
+"""
+
+import argparse
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import average_precision_score
+
+from fraud_exp.evaluation.card_groups import EXPECTED, GROUPS, assign_card_status
+from fraud_exp.evaluation.seed_preds import add_seed_args, load_context
+from fraud_exp.evaluation.thresholds import threshold_at_fpr
+from fraud_exp.zones import FPR_TARGETS
+
+ap = add_seed_args(argparse.ArgumentParser())
+a = ap.parse_args()
+ctx = load_context(a)
+y_va, y_te = ctx["y_va"], ctx["y_te"]
+preds_by_seed, common, agg = ctx["preds_by_seed"], ctx["common"], ctx["agg"]
+
+status = assign_card_status(ctx["train"], ctx["val"], ctx["test"], y_te)
+for g_, (n_, f_) in EXPECTED.items():
+    m_ = status == g_
+    ok = (int(m_.sum()), int(y_te[m_].sum())) == (n_, f_)
+    print(f"{g_:18s} rows {int(m_.sum()):6d} (expected {n_:6d}) "
+          f"fraud {int(y_te[m_].sum()):4d} (expected {f_:4d})", "OK" if ok else "<-- DIFFERENT")
+
+masks = {g: np.isin(status, s) for g, s in GROUPS.items()}
+info = pd.DataFrame({"rows": {g: int(m.sum()) for g, m in masks.items()},
+                     "fraud": {g: int(y_te[m].sum()) for g, m in masks.items()}})
+info["fraud_rate"] = info["fraud"] / info["rows"]
+info["fraud_share"] = info["fraud"] / int(y_te.sum())
+print("\nGroups of the test set")
+print(info.round(4).to_string())
+
+rows = []
+for sd, v in preds_by_seed.items():
+    for name in common:
+        for tgt in FPR_TARGETS:
+            hit = v["test"][name] >= threshold_at_fpr(y_va, v["val"][name], tgt)
+            for g, m in masks.items():
+                pos, neg = int((y_te[m] == 1).sum()), int((y_te[m] == 0).sum())
+                rows.append(dict(seed=sd, model=name, group=g, target_fpr=tgt,
+                                 recall=float((hit & m & (y_te == 1)).sum() / max(pos, 1)),
+                                 fpr=float((hit & m & (y_te == 0)).sum() / max(neg, 1))))
+        for g, m in masks.items():
+            pos = int((y_te[m] == 1).sum())
+            pr = float(average_precision_score(y_te[m], v["test"][name][m])) if pos >= 2 else np.nan
+            rows.append(dict(seed=sd, model=name, group=g, target_fpr=np.nan, pr_auc=pr))
+cg = pd.DataFrame(rows)
+cg["fpr_ratio"] = cg["fpr"] / cg["target_fpr"]
+cg.to_csv(agg / "by_card_group.csv", index=False)
+
+order = [n for n in ["catboost", "lightgbm", "xgboost", "resnet_attn", "mlp", "logreg_embed"]
+         if n in common]
+
+
+def ms(df, col):
+    s = df.groupby("model")[col].agg(["mean", "std"]).reindex(order)
+    return s["mean"].map("{:.3f}".format) + " ± " + s["std"].fillna(0).map("{:.3f}".format)
+
+
+print(f"\n{len(preds_by_seed)} seeds: {sorted(preds_by_seed)}")
+for g in GROUPS:
+    sub = cg[cg.group == g]
+    print(f"\n{g} (mean ± std over seeds). FPR / target at 1% is the actual FPR of the group "
+          "divided by 1%.")
+    print(pd.DataFrame({"PR AUC": ms(sub[sub.target_fpr.isna()], "pr_auc"),
+                        **{f"Recall FPR {t:.1%}": ms(sub[sub.target_fpr == t], "recall")
+                           for t in FPR_TARGETS},
+                        "FPR / target 1%": ms(sub[sub.target_fpr == 0.01], "fpr_ratio")}
+                       ).to_string())
+print(f"\nFiles in {agg}")

@@ -28,7 +28,8 @@ All inputs and outputs follow one folder structure. The default root is on the l
     models/checkpoints/<model>/last.pt    training checkpoint, used to resume the networks
     preds/     <model>_val.npy and <model>_test.npy
     metrics/   <model>.json, <model>_frozen.json, <model>_test.json, recall_at_fpr.csv, zones.csv,
-               xai_warn_metrics.csv, xai_warn_importance.npz
+               xai_warn_metrics.csv, xai_warn_importance.npz, xai_metrics.csv,
+               xai_attributions.npz, xai_ood_check.csv, calibration_crossfit.csv, platt_*.csv
     plots/
     logs/      test_access.log
     hpo/       Optuna study databases, <study>_trials.csv and <study>_summary.json
@@ -65,7 +66,7 @@ The command `uv sync --inexact` installs the exact versions from `uv.lock` and k
 
 ## Step 1: download the data
 
-You need a Kaggle token at `~/.kaggle/access_token` or `~/.kaggle/kaggle.json`. You also need to accept the competition rules on kaggle.com.
+A Kaggle token at `~/.kaggle/access_token` or `~/.kaggle/kaggle.json` is required. The competition rules must be accepted on kaggle.com.
 
 ```
 uv run python scripts/download_ieee_cis.py
@@ -119,7 +120,7 @@ The dev stage never reads the test set. It fits the model on train, applies earl
 Some notes on this command:
 
 - The value `experiment=zones` only names the MLflow experiment. It does not change the training.
-- The preprocessing is fitted on train once and cached in `prep_tier1/`, so all seeds and all runs of a model share it. The quantile step uses the fixed seed `prep_seed=95`, so the training seed does not change the features. The cache key holds the dataset id, the preprocessing settings and the library versions, so a change of any of them builds a new entry. Use `prep_cache=false` to switch the cache off and `force_preprocess=true` to rebuild the entry. The test array is written to the cache only in the final stage.
+- The preprocessing is fitted on train once and cached in `prep_tier1/`, so all seeds and all runs of a model share it. The quantile step uses the fixed seed `prep_seed=95`, so the training seed does not change the features. The cache key holds the dataset id, the preprocessing settings and the library versions, so a change of any of these builds a new entry. Use `prep_cache=false` to switch the cache off and `force_preprocess=true` to rebuild the entry. The test array is written to the cache only in the final stage.
 - Overrides use Hydra syntax, for example `threshold.strategy=max_mcc`.
 - CatBoost uses the GPU by default, and GPU runs are not bit identical. For exact reproducibility add `model.params.task_type=CPU`.
 - To browse the runs, start `uv run mlflow ui --backend-store-uri sqlite:///fraud_baselines_out_cli/mlflow.db`.
@@ -163,7 +164,7 @@ It writes `xai_warn_metrics.csv` and `xai_warn_importance.npz` to `tier1_seed_<s
 
 ## All six models for one seed
 
-The script `scripts/run_seed.sh` runs Steps 3 to 6 for all six models. The seed is the first argument and its default is 95. You can list models after the seed to run only those.
+The script `scripts/run_seed.sh` runs Steps 3 to 7 for all six models. The seed is the first argument and its default is 95. Models listed after the seed restrict the run to those models.
 
 ```
 bash scripts/run_seed.sh 95
@@ -171,6 +172,19 @@ bash scripts/run_seed.sh 96 lightgbm xgboost
 ```
 
 One model took about 4 to 15 minutes on a laptop with an RTX 4050 GPU. The script stops at the first error.
+
+## Step 7: explanation of a fixed test sample and calibration (per seed)
+
+These two scripts run once per seed after all models are done. `run_seed.sh` calls both scripts.
+
+```
+uv run python scripts/xai_sample.py --seed 95
+uv run python scripts/calibrate_scores.py --seed 95
+```
+
+`xai_sample.py` explains 1000 test rows, up to 300 fraud rows plus random non-fraud rows. The rows are chosen with `XAI_ROW_SEED`, which does not depend on the training seed, so every seed explains the same rows. It writes `xai_metrics.csv`, `xai_attributions.npz`, `xai_agreement_spearman.csv` and `xai_ood_check.csv` to `metrics/` and the plots to `plots/`. The out-of-distribution check repeats the deletion test with values drawn from the training rows instead of the fixed baseline.
+
+`calibrate_scores.py` reports ECE, Brier score and PR AUC before and after isotonic and Platt scaling with a cross fit over the two halves of validation. It also fits Platt scaling on validation only and applies the recall at fixed FPR rule to the calibrated scores.
 
 ## Multiple seeds
 
@@ -183,11 +197,29 @@ bash scripts/run_seed.sh 98
 bash scripts/run_seed.sh 99
 ```
 
-Each seed has its own folder `tier1_seed_<seed>/`, so the results of different seeds never collide. A later step will pool them to compute the mean, the standard deviation and a bootstrap 95% confidence interval over the test days.
+Each seed has its own folder `tier1_seed_<seed>/`, so the results of different seeds never collide. After all seeds are done, the pooling scripts read the saved scores and explanations. The scripts train nothing and choose every threshold on validation. Output goes to `tier1_multiseed/`. Every script accepts `--seeds`, `--out-root` and `--run-suffix`.
+
+| Script | Output |
+|---|---|
+| `aggregate_seeds.py` | mean and std over seeds, bootstrap 95% CI over test days, pairwise tests against the best model, sliding windows on the test set |
+| `review_budget_seeds.py` | BLOCK, WARN and ALLOW under each budget K with CI, the workload split, global versus segmented thresholds |
+| `ensemble_vote.py` | soft voting of CatBoost, LightGBM and ResNet+attention |
+| `eval_card_groups.py` | results for known fraud cards, seen cards, new cards and rows without a uid |
+| `xai_seeds.py` | stability of the explanations across seeds, WARN sample against random rows |
+
+```
+uv run python scripts/aggregate_seeds.py --seeds 95 96 97 98 99
+uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99
+uv run python scripts/ensemble_vote.py --seeds 95 96 97 98 99
+uv run python scripts/eval_card_groups.py --seeds 95 96 97 98 99
+uv run python scripts/xai_seeds.py --seeds 95 96 97 98 99
+```
+
+The std over seeds measures training noise only. The bootstrap CI measures the uncertainty of the finite test set. The two numbers answer different questions and must not be added. Use `--n-boot 200` for a quick check.
 
 ## Results so far (seed 95, test set)
 
-These are single-seed results. Multi-seed means and confidence intervals are planned.
+These are single-seed results. Run the pooling scripts of the section above for means, standard deviations and confidence intervals.
 
 | Model | PR AUC | Recall at FPR 0.1% | Recall at FPR 1% | Recall of BLOCK and WARN at K=300 |
 |---|---|---|---|---|
@@ -206,16 +238,10 @@ These are single-seed results. Multi-seed means and confidence intervals are pla
 - ResNet+attention prints a warning about a non-deterministic attention algorithm. The warning is expected, but it can add variation between runs.
 - CatBoost prints a message that PR AUC is not implemented on the GPU. The message is harmless, because the metric runs on the CPU.
 - The package `kaggle` needs `six`, which is listed as a dependency.
-- The expected calibration error (ECE) of the neural models is high. It is 0.19 for `logreg_embed`, 0.12 for `mlp` and 0.05 for `resnet_attn`. Their scores are therefore not probabilities. The zones use score ranks, so the ECE does not affect them.
+- The expected calibration error (ECE) of the neural models is high. It is 0.19 for `logreg_embed`, 0.12 for `mlp` and 0.05 for `resnet_attn`. The scores of these models are therefore not probabilities. The zones use score ranks, so the ECE has no effect on the zones.
 
 ## Planned work
 
-These parts are not implemented yet:
+This part is not implemented yet:
 
-- multi-seed runs and bootstrap confidence intervals
-- calibration and Platt scaling
-- sliding-window stability over time
-- the out-of-distribution check for feature replacement
-- soft voting
 - exploratory data analysis plots
-- the Tier 2 analyses based on UID features, such as card groups and segmented thresholds

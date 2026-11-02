@@ -1,0 +1,174 @@
+"""Statistics over training seeds and the bootstrap on the test split.
+
+Important limits:
+* The std across training seeds measures training variability only. It is not a confidence
+  interval for performance on future transactions.
+* The bootstrap resamples blocks (here one block per day), because transactions of one day are
+  not independent. Its interval covers the uncertainty of the finite test set for one trained
+  model. It does not include training randomness. The two numbers answer different questions.
+* A difference between two models is called significant only when its interval excludes zero
+  for every seed and always lies on the same side.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import average_precision_score
+
+from fraud_exp.zones import FPR_TARGETS
+
+MetricFn = Callable[[np.ndarray, np.ndarray], float]
+PR_AUC = "pr_auc"
+
+
+def _make_blocks(n: int, block_ids) -> list[np.ndarray] | None:
+    """Row indices of each block, computed once. None means resample single rows."""
+    if block_ids is None:
+        return None
+    ids = np.asarray(block_ids)
+    order = np.argsort(ids, kind="stable")
+    _, start = np.unique(ids[order], return_index=True)
+    return np.split(order, start[1:])
+
+
+def _resample_indices(n: int, rng: np.random.Generator, blocks: list[np.ndarray] | None):
+    if blocks is None:
+        return rng.integers(0, n, n)
+    chosen = rng.integers(0, len(blocks), len(blocks))
+    return np.concatenate([blocks[i] for i in chosen])
+
+
+def _percentile_ci(values: np.ndarray, ci_alpha: float) -> tuple[float, float]:
+    return float(np.quantile(values, ci_alpha / 2)), float(np.quantile(values, 1 - ci_alpha / 2))
+
+
+def aggregate_seeds(df: pd.DataFrame, group_cols: list[str],
+                    metric_cols: list[str]) -> pd.DataFrame:
+    """Mean and sample std (ddof=1) per group. n_seeds is reported. Std is NaN for n=1."""
+    g = df.groupby(group_cols, dropna=False)
+    out = g[metric_cols].agg(["mean", "std"])
+    out.columns = [f"{m}_{s}" for m, s in out.columns]
+    out["n_seeds"] = g.size()
+    return out.reset_index()
+
+
+def recall_metric_name(target: float) -> str:
+    return f"recall@{target:.1%}"
+
+
+def recall_at_threshold(threshold: float) -> MetricFn:
+    """Recall of the rule p >= threshold. The threshold is fixed, it is not re-picked."""
+    def metric(y, p):
+        return float((p[y == 1] >= threshold).mean())
+    return metric
+
+
+def bootstrap_models(y, preds: dict, thresholds: dict, n_boot: int = 1000, seed: int = 0,
+                     block_ids=None) -> tuple[dict, dict, int]:
+    """One set of resamples shared by every model and metric, so differences stay paired.
+
+    preds is {model: p}. thresholds is {model: {target_fpr: threshold}}, picked on validation.
+    Metrics are PR AUC and recall at each target FPR with the fixed threshold.
+    Returns (estimate, draws, skipped). Both dicts are indexed [model][metric].
+    """
+    y = np.asarray(y)
+    preds = {m: np.asarray(p, dtype=float) for m, p in preds.items()}
+    specs = {m: {PR_AUC: average_precision_score,
+                 **{recall_metric_name(t): recall_at_threshold(thr)
+                    for t, thr in thresholds[m].items()}}
+             for m in preds}
+    estimate = {m: {k: float(f(y, preds[m])) for k, f in specs[m].items()} for m in preds}
+    draws = {m: {k: [] for k in specs[m]} for m in preds}
+    rng = np.random.default_rng(seed)
+    blocks = _make_blocks(len(y), block_ids)
+    skipped = 0
+    for _ in range(n_boot):
+        idx = _resample_indices(len(y), rng, blocks)
+        yb = y[idx]
+        if yb.min() == yb.max():
+            skipped += 1
+            continue
+        for m, p in preds.items():
+            pb = p[idx]
+            for k, f in specs[m].items():
+                draws[m][k].append(f(yb, pb))
+    if skipped > 0.1 * n_boot:
+        raise ValueError(f"{skipped}/{n_boot} bootstrap samples had a single class")
+    draws = {m: {k: np.array(v) for k, v in d.items()} for m, d in draws.items()}
+    return estimate, draws, skipped
+
+
+def bootstrap_seeds(y_val, y_test, preds_by_seed: dict, threshold_fn, targets=FPR_TARGETS,
+                    n_boot: int = 1000, ci_alpha: float = 0.05, seed: int = 0, block_ids=None):
+    """Bootstrap every model of every training seed on the test split.
+
+    preds_by_seed is {train_seed: {"val": {model: p}, "test": {model: p}}}.
+    threshold_fn(y_val, p_val, target_fpr) must use validation data only.
+    Returns (long table, draws). draws is {train_seed: {model: {metric: array}}}.
+    """
+    rows, all_draws = [], {}
+    for sd in sorted(preds_by_seed):
+        split = preds_by_seed[sd]
+        thr = {m: {t: threshold_fn(y_val, p, t) for t in targets} for m, p in split["val"].items()}
+        est, draws, skipped = bootstrap_models(y_test, split["test"], thr, n_boot, seed, block_ids)
+        all_draws[sd] = draws
+        for m in est:
+            for k, e in est[m].items():
+                lo, hi = _percentile_ci(draws[m][k], ci_alpha)
+                rows.append({"seed": sd, "model": m, "metric": k, "estimate": e, "ci_low": lo,
+                             "ci_high": hi, "n_boot": len(draws[m][k]), "skipped": skipped})
+    return pd.DataFrame(rows), all_draws
+
+
+def summarize_seeds(long: pd.DataFrame) -> pd.DataFrame:
+    """Mean and std of the estimate over training seeds. The CI bounds are averaged over seeds."""
+    agg = aggregate_seeds(long, ["model", "metric"], ["estimate", "ci_low", "ci_high"])
+    return agg.rename(columns={"estimate_mean": "mean", "estimate_std": "std",
+                               "ci_low_mean": "ci_low", "ci_high_mean": "ci_high"}).drop(
+        columns=["ci_low_std", "ci_high_std"])
+
+
+def pairwise_vs_reference(long: pd.DataFrame, draws: dict, reference: str | None = None,
+                          ci_alpha: float = 0.05) -> pd.DataFrame:
+    """Reference minus each other model, bootstrapped on the same resamples, per training seed.
+
+    The reference defaults to the model with the best mean PR AUC. A difference counts as
+    significant only when the CI excludes zero for every seed and always on the same side.
+    """
+    pr = long[long.metric == PR_AUC].groupby("model")["estimate"].mean()
+    reference = reference or pr.idxmax()
+    est = long.set_index(["seed", "model", "metric"])["estimate"]
+    rows = []
+    for sd, d in draws.items():
+        for m in d:
+            if m == reference:
+                continue
+            for k in d[m]:
+                diff = d[reference][k] - d[m][k]
+                lo, hi = _percentile_ci(diff, ci_alpha)
+                rows.append({"seed": sd, "reference": reference, "model": m, "metric": k,
+                             "diff": float(est[sd, reference, k] - est[sd, m, k]),
+                             "ci_low": lo, "ci_high": hi, "excludes_zero": bool(lo > 0 or hi < 0),
+                             "side": int(np.sign(est[sd, reference, k] - est[sd, m, k]))})
+    per_seed = pd.DataFrame(rows)
+    g = per_seed.groupby(["reference", "model", "metric"], sort=False)
+    out = g.agg(diff=("diff", "mean"), ci_low=("ci_low", "mean"), ci_high=("ci_high", "mean"),
+                n_seeds=("seed", "size"), n_excl_zero=("excludes_zero", "sum"),
+                n_sides=("side", "nunique")).reset_index()
+    out["significant"] = (out.n_excl_zero == out.n_seeds) & (out.n_sides == 1)
+    return out.drop(columns="n_sides")
+
+
+def format_summary(summary: pd.DataFrame, digits: int = 3) -> pd.DataFrame:
+    """Two display tables in one: 'mean ± std' and '[ci_low, ci_high]' per model and metric."""
+    f = f"{{:.{digits}f}}"
+    out = summary.copy()
+    out["mean ± std"] = [f.format(a) + " ± " + f.format(0.0 if pd.isna(b) else b)
+                         for a, b in zip(out["mean"], out["std"], strict=True)]
+    out["95% CI"] = ["[" + f.format(a) + ", " + f.format(b) + "]"
+                     for a, b in zip(out["ci_low"], out["ci_high"], strict=True)]
+    return out.pivot(index="model", columns="metric", values=["mean ± std", "95% CI"])
+

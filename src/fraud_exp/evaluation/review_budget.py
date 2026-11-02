@@ -95,3 +95,51 @@ def zone_metrics(y, score, day_ids, k: int, t_block: float, amount=None) -> dict
         out["missed_amount"] = float(amt[allow & (y == 1)].sum())
         out["recall_amount"] = float(amt[alert & (y == 1)].sum() / max(amt[y == 1].sum(), 1e-12))
     return out
+
+
+def segmented_thresholds(val_y, val_score, val_group, target_fpr: float, threshold_fn) -> dict:
+    """One threshold per group, each chosen on validation at the same target FPR.
+
+    threshold_fn(y, score, fpr) is threshold_at_fpr of evaluation.thresholds. Groups with fewer than
+    two classes in validation fall back to the global threshold.
+    """
+    val_y, val_score, val_group = map(np.asarray, (val_y, val_score, val_group))
+    out = {"__global__": float(threshold_fn(val_y, val_score, target_fpr))}
+    for g in np.unique(val_group):
+        m = val_group == g
+        out[g] = (float(threshold_fn(val_y[m], val_score[m], target_fpr))
+                  if len(np.unique(val_y[m])) == 2 else out["__global__"])
+    return out
+
+
+def apply_segmented(score, group, thresholds: dict) -> np.ndarray:
+    """Alert mask using the group's threshold (global threshold for unseen groups)."""
+    score, group = np.asarray(score, dtype=float), np.asarray(group)
+    t = np.array([thresholds.get(g, thresholds["__global__"]) for g in group])
+    return score >= t
+
+
+def segmented_at_budget(val_y, val_score, val_group, val_day_ids, k: int, threshold_fn) -> dict:
+    """Segmented thresholds whose total alerts per day on validation equal k.
+
+    One FPR f is shared by all groups. Bisection on f (validation only), so the segmented
+    rule and the global top-k rule spend the same budget and can be compared fairly.
+    """
+    n_days = len(np.unique(val_day_ids))
+    val_score, val_group = np.asarray(val_score, dtype=float), np.asarray(val_group)
+
+    def alerts(f):
+        t = segmented_thresholds(val_y, val_score, val_group, f, threshold_fn)
+        return apply_segmented(val_score, val_group, t).sum() / n_days, t
+
+    lo, hi = 1e-5, 0.5
+    for _ in range(30):
+        mid = float(np.sqrt(lo * hi))
+        if alerts(mid)[0] > k:
+            hi = mid
+        else:
+            lo = mid
+    out = alerts(lo)[1]
+    out["__fpr__"] = lo
+    return out
+

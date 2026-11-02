@@ -2,6 +2,7 @@
 # Run the full pipeline for one seed and all six models.
 #
 # For each model it runs the dev stage, the final stage, the zone analysis and the WARN explanation.
+# After the models it explains a fixed test sample (all models together) and checks calibration.
 # Usage: bash scripts/run_seed.sh [seed] [model ...]
 # Example: bash scripts/run_seed.sh 95
 # Example: bash scripts/run_seed.sh 96 lightgbm xgboost
@@ -44,5 +45,11 @@ do
   echo "=== model $m, seed $SEED: WARN explanation ==="
   uv run python scripts/xai_warn.py --model "$m" --seed "$SEED"
 done
+
+echo "=== seed $SEED: explanation of the fixed test sample ==="
+uv run python scripts/xai_sample.py --seed "$SEED" --models "${MODELS[@]}"
+
+echo "=== seed $SEED: calibration ==="
+uv run python scripts/calibrate_scores.py --seed "$SEED"
 
 echo "=== done: seed $SEED, models ${MODELS[*]} ==="
