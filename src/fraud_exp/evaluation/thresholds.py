@@ -33,8 +33,15 @@ def select_threshold(y, p, strategy: str = "max_f1", value: float | None = None)
         t = 0.5 if value is None else float(value)
         return {"strategy": strategy, "threshold": t, "feasible": True}
     thr = _candidates(y, p)
-    if strategy in ("max_f1", "max_mcc"):
-        key = "f1" if strategy == "max_f1" else "mcc"
+    if strategy == "max_f1":
+        # Exact rule of the Colab notebook: every PR curve threshold is a candidate.
+        prec, rec, thr = precision_recall_curve(y, p)
+        f1 = 2 * prec * rec / (prec + rec + 1e-12)
+        i = int(np.argmax(f1[:-1]))
+        return {"strategy": strategy, "threshold": float(thr[i]), "feasible": True,
+                "f1": float(f1[i])}
+    if strategy == "max_mcc":
+        key = "mcc"
         if len(thr) > 2000:
             thr = np.unique(np.quantile(p, np.linspace(0, 1, 2000)))
         scores = np.array([threshold_metrics(y, p, t)[key] for t in thr])
