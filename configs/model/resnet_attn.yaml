@@ -1,5 +1,5 @@
-# Tier 1 plus quantile transform and PLR numeric embeddings (Gorishniy et al. 2022).
-# k, d and sigma are untuned defaults. Params are the untuned defaults of resnet_attn.yaml.
+# Tier 1 plus quantile and PLR with the best params of Optuna study tier1_resnet_attn_s95
+# (50 trials, 19 complete, trial 38, val AP 0.6039). plr d was searched, k and sigma are untuned defaults.
 name: resnet_attn
 preprocess:
   standardize: true
@@ -11,17 +11,17 @@ preprocess:
   numeric_transform: quantile
 params:
   arch: blocks
-  width: 128
+  width: 256
   depth: 3
   n_tokens: 8
   heads: 4
   attention: true
   residual: true
-  dropout: 0.1
+  dropout: 0.07187090255046749
   optimizer: adamw
-  lr: 0.001
-  weight_decay: 0.00001
-  batch_size: 2048
+  lr: 0.0006615734224401679
+  weight_decay: 1.3090729435573999e-06
+  batch_size: 1024
   max_epochs: 30
   patience: 5
   scheduler: none
