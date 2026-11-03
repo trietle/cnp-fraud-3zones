@@ -31,6 +31,10 @@ def tree_shap(model, X, kind: str, cat_cols=None) -> np.ndarray:
     import shap
 
     booster = model.booster_ if kind == "lightgbm" else model.get_booster()
+    if kind == "xgboost":
+        # The saved booster keeps the trees after the best iteration, but predict_proba uses only
+        # the first best_iteration + 1. Explain the same trees that give the score.
+        booster = booster[: model.best_iteration + 1]
     sv = shap.TreeExplainer(booster).shap_values(X)
     if isinstance(sv, list):                     # older shap returns one array per class
         sv = sv[-1]

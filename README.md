@@ -188,7 +188,7 @@ uv run python scripts/calibrate_scores.py --seed 95
 
 ## Multiple seeds
 
-A single seed gives one number per model. Several training seeds show how much of a difference is noise. We use the seeds 95, 96, 97, 98 and 99. Run one seed at a time with the script above.
+A single seed gives one number per model. Several training seeds show how much of a difference is noise. We use the seeds 95, 96, 97, 98 and 99. Run one seed at a time with the script above. Stages that are already finished for the current config are skipped (checked by `scripts/stage_done.py`), so after a disconnect the same command continues at the first unfinished stage, and a seed that is complete is not trained again. `FORCE=1 bash scripts/run_seed.sh <seed>` runs every stage again. All seeds must use the same `RUN_SUFFIX` and the same GPU type, because the pooling scripts read one results folder.
 
 ```
 bash scripts/run_seed.sh 96
@@ -196,6 +196,8 @@ bash scripts/run_seed.sh 97
 bash scripts/run_seed.sh 98
 bash scripts/run_seed.sh 99
 ```
+
+Each command can run in its own session. In the Colab launcher, set `SEEDS` to the one seed of the session.
 
 Each seed has its own folder `tier1_seed_<seed>/`, so the results of different seeds never collide. After all seeds are done, the pooling scripts read the saved scores and explanations. The scripts train nothing and choose every threshold on validation. Output goes to `tier1_multiseed/`. Every script accepts `--seeds`, `--out-root` and `--run-suffix`.
 
