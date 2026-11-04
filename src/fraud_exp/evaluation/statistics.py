@@ -172,3 +172,23 @@ def format_summary(summary: pd.DataFrame, digits: int = 3) -> pd.DataFrame:
                      for a, b in zip(out["ci_low"], out["ci_high"], strict=True)]
     return out.pivot(index="model", columns="metric", values=["mean ± std", "95% CI"])
 
+
+
+def day_block_rates(y, alert, day_codes, draws) -> tuple[np.ndarray, np.ndarray]:
+    """Recall and FPR of a fixed alert set for each day-block resample.
+
+    The alerts come from a threshold fixed on validation, so only the days are resampled.
+    day_codes are integers 0..n_days-1 (one per row). draws has shape (n_boot, n_days) and holds
+    the resampled day indices. A resample without positives (negatives) gives NaN recall (FPR).
+    """
+    n = int(day_codes.max()) + 1 if len(day_codes) else 0
+
+    def per_day(mask):
+        return np.bincount(day_codes, weights=mask, minlength=n)
+
+    def rate(num, den):
+        d = den[draws].sum(axis=1)
+        return np.where(d > 0, num[draws].sum(axis=1) / np.maximum(d, 1), np.nan)
+
+    pos, neg = per_day(y == 1), per_day(y == 0)
+    return (rate(per_day(alert & (y == 1)), pos), rate(per_day(alert & (y == 0)), neg))

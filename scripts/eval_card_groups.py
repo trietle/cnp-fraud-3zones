@@ -22,6 +22,7 @@ from fraud_exp.evaluation.card_groups import (
     assign_card_status_val,
 )
 from fraud_exp.evaluation.seed_preds import add_seed_args, load_context
+from fraud_exp.evaluation.statistics import day_block_rates
 from fraud_exp.evaluation.thresholds import threshold_at_fpr
 from fraud_exp.zones import FPR_TARGETS
 
@@ -54,6 +55,11 @@ info_va["fraud_rate"] = info_va["fraud"] / info_va["rows"]
 print("\nGroups of the validation set (labels from train only)")
 print(info_va.round(4).to_string())
 
+# Bootstrap over test days. The same resamples are used for every model, seed and group.
+_, day_codes = np.unique(ctx["day_te"], return_inverse=True)
+draws = np.random.default_rng(a.boot_seed).integers(
+    0, day_codes.max() + 1, size=(a.n_boot, day_codes.max() + 1))
+
 rows = []
 for sd, v in preds_by_seed.items():
     for name in common:
@@ -61,9 +67,15 @@ for sd, v in preds_by_seed.items():
             hit = v["test"][name] >= threshold_at_fpr(y_va, v["val"][name], tgt)
             for g, m in masks.items():
                 pos, neg = int((y_te[m] == 1).sum()), int((y_te[m] == 0).sum())
+                rec_b, fpr_b = day_block_rates(y_te[m], hit[m], day_codes[m], draws)
+                (r_lo, r_hi), (f_lo, f_hi) = (np.nanpercentile(x, [2.5, 97.5])
+                                              if not np.isnan(x).all() else (np.nan, np.nan)
+                                              for x in (rec_b, fpr_b))
                 rows.append(dict(seed=sd, model=name, group=g, target_fpr=tgt,
                                  recall=float((hit & m & (y_te == 1)).sum() / max(pos, 1)),
-                                 fpr=float((hit & m & (y_te == 0)).sum() / max(neg, 1))))
+                                 fpr=float((hit & m & (y_te == 0)).sum() / max(neg, 1)),
+                                 recall_lo=r_lo, recall_hi=r_hi,
+                                 fpr_ratio_lo=f_lo / tgt, fpr_ratio_hi=f_hi / tgt))
         for g, m in masks.items():
             pos = int((y_te[m] == 1).sum())
             pr = float(average_precision_score(y_te[m], v["test"][name][m])) if pos >= 2 else np.nan
@@ -91,4 +103,9 @@ for g in GROUPS:
                            for t in FPR_TARGETS},
                         "FPR / target 1%": ms(sub[sub.target_fpr == 0.01], "fpr_ratio")}
                        ).to_string())
+
+print("\nBootstrap 95% CI over test days, both bounds averaged over seeds (recall at FPR 1%)")
+ci = cg[cg.target_fpr == 0.01].groupby(["group", "model"])[["recall_lo", "recall_hi"]].mean()
+cell = "[" + ci.recall_lo.map("{:.3f}".format) + ", " + ci.recall_hi.map("{:.3f}".format) + "]"
+print(cell.unstack("group").reindex(order).to_string())
 print(f"\nFiles in {agg}")

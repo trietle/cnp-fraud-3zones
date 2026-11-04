@@ -22,6 +22,7 @@ from fraud_exp.evaluation.seed_preds import add_seed_args, load_context  # noqa:
 from fraud_exp.evaluation.statistics import (  # noqa: E402
     PR_AUC,
     bootstrap_seeds,
+    day_block_rates,
     format_summary,
     pairwise_vs_reference,
     recall_metric_name,
@@ -86,11 +87,11 @@ info["fraud_rate"] = info["fraud"] / info["rows"]
 print("\nWindows of the test set")
 print(info.round(4).to_string())
 
-rows = []
+rows, thrs = [], {}
 for sd, v in preds_by_seed.items():
     for name in common:
         for tgt in FPR_TARGETS:
-            thr = threshold_at_fpr(y_va, v["val"][name], tgt)
+            thr = thrs[sd, name, tgt] = threshold_at_fpr(y_va, v["val"][name], tgt)
             for w in range(n_win):
                 m = win == w
                 y_w, p_w = y_te[m], v["test"][name][m]
@@ -102,6 +103,26 @@ for sd, v in preds_by_seed.items():
 roll = pd.DataFrame(rows)
 roll["fpr_ratio"] = roll["fpr"] / roll["target_fpr"]
 roll.to_csv(agg / "rolling_windows.csv", index=False)
+
+# Bootstrap CI of the window tables. Days inside one window are resampled. The threshold stays
+# the one chosen on validation. The same resamples are used for every model and seed.
+rng = np.random.default_rng(a.boot_seed)
+ci_rows = []
+for w in range(n_win):
+    m = win == w
+    days_w, codes_w = np.unique(block_ids[m], return_inverse=True)
+    draws_w = rng.integers(0, len(days_w), size=(a.n_boot, len(days_w)))
+    for sd, v in preds_by_seed.items():
+        for name in common:
+            for tgt in FPR_TARGETS:
+                alert = v["test"][name][m] >= thrs[sd, name, tgt]
+                rec, fpr = day_block_rates(y_te[m], alert, codes_w, draws_w)
+                (r_lo, r_hi), (f_lo, f_hi) = (np.nanpercentile(x, [2.5, 97.5]) for x in (rec, fpr))
+                ci_rows.append(dict(seed=sd, model=name, target_fpr=tgt, window=f"W{w + 1}",
+                                    n_days=len(days_w), recall_lo=r_lo, recall_hi=r_hi,
+                                    fpr_ratio_lo=f_lo / tgt, fpr_ratio_hi=f_hi / tgt))
+ci = pd.DataFrame(ci_rows)
+ci.to_csv(agg / "rolling_windows_ci.csv", index=False)
 
 
 def mean_std(df, col):
@@ -119,6 +140,16 @@ titles = [("pr_auc", "PR AUC per window"),
 for col, title in titles:
     print(f"\n{title} (mean ± std over seeds)")
     print(mean_std(sel, col).loc[order].to_string())
+
+ci_sel = ci[ci.target_fpr == a.window_fpr].groupby(["model", "window"]).mean(numeric_only=True)
+print(f"\nBootstrap 95% CI over the days inside each window, both bounds averaged over seeds "
+      f"(about {ci_sel.n_days.mean():.0f} days per window)")
+for col, title in [("fpr_ratio", "Actual FPR / target"),
+                   ("recall", f"Recall at FPR {a.window_fpr:.1%}")]:
+    cell = ("[" + ci_sel[f"{col}_lo"].map("{:.3f}".format) + ", "
+            + ci_sel[f"{col}_hi"].map("{:.3f}".format) + "]")
+    print(f"\n{title}")
+    print(cell.unstack("window").loc[order].to_string())
 
 fig, axes = plt.subplots(1, 3, figsize=(15, 4), sharex=True)
 for ax, (col, title) in zip(axes, [("fpr_ratio", f"Actual FPR / target {a.window_fpr:.1%}"),
