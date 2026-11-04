@@ -2,17 +2,19 @@
 
 The preprocessing depends on the data and on the preprocessing settings, not on the training
 seed. It is therefore computed once and shared by all seeds and by all runs of a model, the same
-idea as the prep_tier1 cache of the Colab notebook.
+idea as the prep_tier1 cache of the Colab notebook. It sits next to the split, in
+<data root>/<dataset>/processed/prep, so it is shared by every machine and every results folder.
 
-Folder <results>/prep_tier1/<key>/
+Folder <split folder>/prep/<encoding>-<numeric_transform>/
     meta.json      the inputs of the key, the feature names and the row ids hash of each split
     pre.pkl        the fitted Preprocessor
     X_<split>.npy  transformed features of train, val and test
 
-The arrays of train and val are written by the dev stage. The array of test is written the first
-time the test set is transformed, which happens only after the test gate opens. The key changes
-when the dataset id, a preprocessing setting, PREP_VERSION or a library version changes, and then a
-new folder is used. Increase PREP_VERSION when the code of the preprocessor changes.
+The arrays of train and val are written by scripts/prepare_data.py. The array of test is written
+the first time the test set is transformed, which happens only after the test gate opens. The key
+changes when the dataset id, a preprocessing setting, PREP_VERSION or a library version changes,
+and then a new folder is used. Increase PREP_VERSION by hand when the code of the preprocessor
+changes. Training never builds a cache. It stops if the cache is missing.
 """
 
 from __future__ import annotations
@@ -106,13 +108,16 @@ class CachedPreprocessor:
 
 
 def prepare(pre: Preprocessor, train_frame: pd.DataFrame, root: Path | None, dataset_id: str,
-            force: bool = False) -> Preprocessor | CachedPreprocessor:
-    """Return a fitted preprocessor. It is read from the cache when the key matches."""
+            force: bool = False, build: bool = False) -> Preprocessor | CachedPreprocessor:
+    """Return a fitted preprocessor. It is read from the cache when the key matches.
+
+    Only build=True (scripts/prepare_data.py) may make a new cache. Training stops if it is missing.
+    """
     if root is None or dataset_id in ("", "unknown"):
         log.info("preprocessing: cache off, fitting on train")
         return pre.fit(train_frame)
     key, parts = cache_key(pre, dataset_id)
-    folder = root / key
+    folder = root / f"{pre.encoding}-{pre.numeric_transform}"   # the full key is in meta.json
     if folder.exists() and force:
         shutil.rmtree(folder)
     if (folder / "meta.json").exists():
@@ -128,6 +133,8 @@ def prepare(pre: Preprocessor, train_frame: pd.DataFrame, root: Path | None, dat
             log.warning("preprocessing: cannot read the cache (%s: %s), fitting again",
                         type(e).__name__, e)
             shutil.rmtree(folder, ignore_errors=True)
+    if not build:
+        raise FileNotFoundError(f"No preprocessing cache {folder}. Run scripts/prepare_data.py.")
     pre.fit(train_frame)
     folder.mkdir(parents=True, exist_ok=True)
     _write_atomic(folder / "pre.pkl", lambda p: p.write_bytes(pickle.dumps(pre)))

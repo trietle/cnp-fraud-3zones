@@ -1,12 +1,33 @@
-"""Build the temporal split from the raw IEEE-CIS CSVs. Raw files are only read."""
+"""Prepare a dataset once: build the temporal split, then the preprocessing cache.
+
+1. The split (train, val, test parquet and fingerprint.json) is built from the raw files. Raw files
+   are only read. An existing split is kept unless --force is given.
+2. The preprocessing cache of train and validation is built for the six models in
+   <split folder>/prep/. The test array is not built here. The final stage writes it after the test
+   gate opens.
+
+Run it once on the laptop and copy the folder <dataset>/processed/ to Drive. Training then reads
+the split and the cache and does no preprocessing.
+
+    uv run python scripts/prepare_data.py
+    FRAUD_DATASET=sparkov uv run python scripts/prepare_data.py
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 
-from fraud_exp.data.loading import prepare_splits, resolve_data_root
+from fraud_exp.data.loading import (
+    load_fingerprint,
+    load_split_frame,
+    prepare_splits,
+    resolve_data_root,
+)
 from fraud_exp.experiments.config import load_config
+from fraud_exp.experiments.runner import fit_preprocessor
+
+MODELS = ["logreg_embed", "lightgbm", "xgboost", "catboost", "mlp", "resnet_attn"]
 
 
 def main() -> None:
@@ -18,12 +39,28 @@ def main() -> None:
     ap.add_argument("--train-frac", type=float, default=0.8)
     ap.add_argument("--val-frac", type=float, default=0.1)
     ap.add_argument("--gap-days", type=float, default=0.0)
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help="build the split again")
     a = ap.parse_args()
     root = resolve_data_root(a.data_root)
-    fp = prepare_splits(root / a.raw_subdir, root / a.split_subdir, a.train_frac, a.val_frac,
-                        a.gap_days, a.force)
+    split_dir = root / a.split_subdir
+
+    if (split_dir / "test.parquet").exists() and not a.force:
+        fp = load_fingerprint(split_dir)
+        print(f"[OK] Split exists in {split_dir}, kept. Use --force to build it again.")
+    else:
+        fp = prepare_splits(root / a.raw_subdir, split_dir, a.train_frac, a.val_frac,
+                            a.gap_days, a.force)
     print(json.dumps(fp, indent=2))
+
+    train, val = load_split_frame(split_dir, "train"), load_split_frame(split_dir, "val")
+    for m in MODELS:
+        cfg = load_config([f"model={m}"])
+        cfg["data"] = {**cfg["data"], "data_root": str(root), "split_subdir": a.split_subdir}
+        pre = fit_preprocessor({**cfg, "_dataset_id": fp["id"]}, train, build=True)
+        pre.transform(train, "train")
+        pre.transform(val, "val")
+        print(f"[OK] preprocessing cache for {m}")
+    print(f"[OK] Cache in {split_dir / 'prep'}")
 
 
 if __name__ == "__main__":

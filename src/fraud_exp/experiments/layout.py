@@ -13,7 +13,6 @@
                                               and the csv / npz files of the analysis
         tier1_seed_<seed>/plots/
         tier1_seed_<seed>/logs/               test_access.log
-        prep_tier1/<key>/                     preprocessing cache, shared by all seeds
         tier1_multiseed/                      files that pool the seeds (AGG_DIR)
 
 OUT_ROOT and RUN_SUFFIX are read from the environment. The defaults are ./fraud_baselines_out and
@@ -75,11 +74,6 @@ def seed_dir(seed: int, out_root: str | None = None, run_suffix: str | None = No
     for sub in ("models", "preds", "metrics", "plots", "logs"):
         (d / sub).mkdir(parents=True, exist_ok=True)
     return d
-
-
-def prep_dir(out_root: str | None = None, run_suffix: str | None = None) -> Path:
-    """Cache of the fitted preprocessor and its arrays, shared by all seeds. Made on first use."""
-    return drive_root(out_root, run_suffix) / "prep_tier1"
 
 
 def hpo_dir(seed: int, out_root: str | None = None, run_suffix: str | None = None) -> Path:

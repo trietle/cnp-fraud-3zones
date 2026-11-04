@@ -20,6 +20,7 @@ import mlflow
 import numpy as np
 
 from fraud_exp.data import prep_cache
+from fraud_exp.data.loading import resolve_data_root
 from fraud_exp.data.preprocessing import Preprocessor
 from fraud_exp.evaluation.metrics import evaluate
 from fraud_exp.evaluation.thresholds import freeze, select_threshold
@@ -65,17 +66,18 @@ def make_preprocessor(cfg: dict) -> Preprocessor:
                         drop_regex=list(cfg.get("features", {}).get("drop_regex", [])))
 
 
-def fit_preprocessor(cfg: dict, train_frame):
-    """Fitted preprocessor. It is read from the prep_tier1 cache when the data and settings match.
+def fit_preprocessor(cfg: dict, train_frame, build: bool = False):
+    """Fitted preprocessor. It is read from the cache <split folder>/prep when the settings match.
 
     The cache is off when prep_cache is false or when the dataset id is unknown.
     force_preprocess=true deletes the cache entry of this key and builds it again.
     """
-    root = (layout.prep_dir(cfg.get("out_root"), cfg.get("run_suffix"))
+    d = cfg["data"]
+    root = (resolve_data_root(d["data_root"]) / d["split_subdir"] / "prep"
             if cfg.get("prep_cache", True) else None)
     return prep_cache.prepare(make_preprocessor(cfg), train_frame, root,
                               str(cfg.get("_dataset_id", "unknown")),
-                              bool(cfg.get("force_preprocess", False)))
+                              bool(cfg.get("force_preprocess", False)), build)
 
 
 def run_experiment(

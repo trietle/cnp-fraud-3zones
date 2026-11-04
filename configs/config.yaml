@@ -10,7 +10,7 @@ variant: base
 seed: 0
 deterministic: true
 prep_seed: 95         # seed of the preprocessing (quantile). Fixed for all train seeds, as PREP_SEED
-# Cache of the fitted preprocessor and its arrays, shared by all seeds (<results>/prep_tier1/).
+# Cache of the fitted preprocessor and its arrays, shared by all seeds and machines (<data root>/<dataset>/processed/prep/).
 # force_preprocess=true deletes the entry of the current settings and builds it again.
 prep_cache: true
 force_preprocess: false
