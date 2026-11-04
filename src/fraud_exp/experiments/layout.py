@@ -1,6 +1,8 @@
 """Folder layout of all inputs and outputs. It can sit on a local disk or on a mounted Google Drive.
 
-    <OUT_ROOT>/datasets/                      raw data and splits (FRAUD_DATA_ROOT overrides it)
+    <project root>/datasets/                  raw data and splits (FRAUD_DATA_ROOT overrides it)
+        <dataset>/                            raw files (ieee-cis, sparkov)
+        <dataset>/processed/                  train / val / test parquet and fingerprint.json
     <OUT_ROOT>_<RUN_SUFFIX>/                  the results folder (DRIVE_ROOT)
         mlflow.db                             MLflow run history
         mlruns/                               MLflow artifacts
@@ -43,8 +45,9 @@ def base_root(out_root: str | None = None) -> Path:
     return Path(out_root or os.environ.get("OUT_ROOT") or DEFAULT_OUT_ROOT)
 
 
-def data_root(out_root: str | None = None) -> Path:
-    return base_root(out_root) / "datasets"
+def data_root() -> Path:
+    """<project root>/datasets, whatever the current folder is."""
+    return Path(__file__).resolve().parents[3] / "datasets"
 
 
 def drive_root(out_root: str | None = None, run_suffix: str | None = None) -> Path:

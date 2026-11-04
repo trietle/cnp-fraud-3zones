@@ -1,7 +1,7 @@
-"""Download the Sparkov credit card fraud data from Kaggle into <OUT_ROOT>/datasets/sparkov/.
+"""Download the Sparkov credit card fraud data from Kaggle into ./datasets/sparkov/.
 
-Use a separate OUT_ROOT for Sparkov so that nothing of IEEE-CIS is touched, for example
-    OUT_ROOT=./sparkov_out uv run python scripts/download_sparkov.py
+Sparkov has its own folder, so nothing of IEEE-CIS is touched. Run it with
+    uv run python scripts/download_sparkov.py
 
 Needs the kaggle command and a Kaggle token (see scripts/download_ieee_cis.py). The dataset
 slug is an argument. The default is kartik2112/fraud-detection. Check that it is the data you

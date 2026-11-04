@@ -6,13 +6,15 @@ import argparse
 import json
 
 from fraud_exp.data.loading import prepare_splits, resolve_data_root
+from fraud_exp.experiments.config import load_config
 
 
 def main() -> None:
+    d = load_config([])["data"]   # the defaults follow FRAUD_DATASET
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-root", default=None)
-    ap.add_argument("--raw-subdir", default="ieee-cis")
-    ap.add_argument("--split-subdir", default="processed/temporal_80_10_10")
+    ap.add_argument("--raw-subdir", default=d["raw_subdir"])
+    ap.add_argument("--split-subdir", default=d["split_subdir"])
     ap.add_argument("--train-frac", type=float, default=0.8)
     ap.add_argument("--val-frac", type=float, default=0.1)
     ap.add_argument("--gap-days", type=float, default=0.0)

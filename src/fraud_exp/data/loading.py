@@ -65,9 +65,9 @@ def prepare_splits(
     gap_days: float = 0.0,
     force: bool = False,
 ) -> dict:
-    """Build raw (unencoded) split CSV files and a fingerprint. Never overwrites by default."""
+    """Build raw (unencoded) split parquet files and a fingerprint. Never overwrites by default."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    existing = [out_dir / f"{s}.csv" for s in SPLITS if (out_dir / f"{s}.csv").exists()]
+    existing = [out_dir / f"{s}.parquet" for s in SPLITS if (out_dir / f"{s}.parquet").exists()]
     if existing and not force:
         raise FileExistsError(f"Split files exist in {out_dir}. Use force=True to overwrite.")
     df = load_raw(raw_dir)
@@ -83,8 +83,8 @@ def prepare_splits(
         "splits": {},
     }
     for name, part in parts.items():
-        path = out_dir / f"{name}.csv"
-        part.to_csv(path, index=False)
+        path = out_dir / f"{name}.parquet"
+        part.to_parquet(path, index=False)
         fp["splits"][name] = {
             "rows": len(part),
             "fraud_rate": float(part[TARGET].mean()),
@@ -102,7 +102,7 @@ def load_fingerprint(split_dir: Path) -> dict:
 
 
 def load_split_frame(split_dir: Path, name: str) -> pd.DataFrame:
-    path = split_dir / f"{name}.csv"
+    path = split_dir / f"{name}.parquet"
     if not path.exists():
         raise FileNotFoundError(f"{path} not found. Run scripts/prepare_data.py first.")
-    return pd.read_csv(path)
+    return pd.read_parquet(path)

@@ -1,8 +1,8 @@
 """Convert the Sparkov CSVs to the IEEE-CIS raw file format, so the pipeline runs unchanged.
 
-Reads fraudTrain.csv and fraudTest.csv from <OUT_ROOT>/datasets/sparkov/ and writes
+Reads fraudTrain.csv and fraudTest.csv from ./datasets/sparkov/ and writes
 train_transaction.csv and train_identity.csv to the same folder. Then build the split with
-    OUT_ROOT=./sparkov_out uv run python scripts/prepare_data.py --raw-subdir sparkov
+    FRAUD_DATASET=sparkov uv run python scripts/prepare_data.py
 
 Column mapping (the five names the pipeline needs, plus the uid parts):
     TransactionID   row number after sorting by time
