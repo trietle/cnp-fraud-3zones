@@ -15,6 +15,7 @@ same K and t_block as the three-zone policy, so the three policies compare at th
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
 
 def daily_topk_mask(score, day_ids, k: int) -> np.ndarray:
@@ -143,3 +144,25 @@ def segmented_at_budget(val_y, val_score, val_group, val_day_ids, k: int, thresh
     out["__fpr__"] = lo
     return out
 
+
+
+def card_precision_by_day(y, score, day_ids, entity, k: int):
+    """Card precision CP_k and normalised NCP_k per day (Dal Pozzolo et al., 2018, Eq. 5 and 6).
+
+    The score of a card on a day is the highest score of its transactions. The k cards with the
+    highest score are the alerts. A card is fraudulent on a day when one of its transactions
+    that day is fraud. CP_k = detected fraudulent cards / k. NCP_k = CP_k / Gamma, where
+    Gamma = 1 if the number of fraudulent cards g >= k, else g / k.
+    Returns (days, cp, ncp). ncp is NaN on days without a fraudulent card.
+    """
+    df = pd.DataFrame({"d": np.asarray(day_ids), "e": np.asarray(entity),
+                       "s": np.asarray(score, dtype=float), "y": np.asarray(y)})
+    cards = df.groupby(["d", "e"]).agg(s=("s", "max"), y=("y", "max")).reset_index()
+    days, cp, ncp = [], [], []
+    for d, day in cards.groupby("d"):
+        g = int(day["y"].sum())
+        c = day.nlargest(k, "s")["y"].sum() / k
+        days.append(d)
+        cp.append(c)
+        ncp.append(c / (1.0 if g >= k else g / k) if g > 0 else np.nan)
+    return np.array(days), np.array(cp), np.array(ncp)

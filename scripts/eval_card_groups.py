@@ -15,7 +15,12 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score
 
-from fraud_exp.evaluation.card_groups import EXPECTED, GROUPS, assign_card_status
+from fraud_exp.evaluation.card_groups import (
+    EXPECTED,
+    GROUPS,
+    assign_card_status,
+    assign_card_status_val,
+)
 from fraud_exp.evaluation.seed_preds import add_seed_args, load_context
 from fraud_exp.evaluation.thresholds import threshold_at_fpr
 from fraud_exp.zones import FPR_TARGETS
@@ -40,6 +45,14 @@ info["fraud_rate"] = info["fraud"] / info["rows"]
 info["fraud_share"] = info["fraud"] / int(y_te.sum())
 print("\nGroups of the test set")
 print(info.round(4).to_string())
+
+status_va = assign_card_status_val(ctx["train"], ctx["val"], y_va)
+info_va = pd.DataFrame({"rows": {g: int(np.isin(status_va, s).sum()) for g, s in GROUPS.items()},
+                        "fraud": {g: int(y_va[np.isin(status_va, s)].sum())
+                                  for g, s in GROUPS.items()}})
+info_va["fraud_rate"] = info_va["fraud"] / info_va["rows"]
+print("\nGroups of the validation set (labels from train only)")
+print(info_va.round(4).to_string())
 
 rows = []
 for sd, v in preds_by_seed.items():

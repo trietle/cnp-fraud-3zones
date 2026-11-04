@@ -42,7 +42,8 @@ def check() -> tuple[bool, str]:
     metrics = d / "metrics"
     if a.stage == "tail":
         ok = has_rows(metrics / "xai_metrics.csv", a.models) and all(
-            (metrics / f).exists() for f in ("calibration_crossfit.csv", "platt_fpr_comparison.csv"))
+            (metrics / f).exists()
+            for f in ("calibration_crossfit.csv", "platt_fpr_comparison.csv"))
         return ok, "xai_metrics.csv or calibration files missing"
     name = a.model
     if name is None:
