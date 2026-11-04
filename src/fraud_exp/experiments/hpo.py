@@ -1,7 +1,8 @@
 """Optuna hyperparameter optimization. Sees train and validation data only.
 
-Budget semantics: hpo.n_trials is the TOTAL number of finished trials (complete, pruned
-or failed) in the study. Re-running a study resumes it and only adds the missing trials.
+Budget semantics: hpo.n_trials is the TOTAL number of complete and pruned trials in the study.
+A failed trial does not use the budget, so it is replaced by a new one. The study stops with an
+error when hpo.max_fail (default 5) trials have failed. Re-running a study resumes it.
 Objective: validation average precision of the best iteration or epoch.
 Pruning: MLP and ResNet attention report validation AP per epoch. LightGBM reports validation AP
 and XGBoost reports validation aucpr every `report_every` iterations. Pruner compares like with
@@ -30,6 +31,7 @@ from fraud_exp.training.callbacks import Callback
 
 log = logging.getLogger(__name__)
 FINISHED = (TrialState.COMPLETE, TrialState.PRUNED, TrialState.FAIL)
+COUNTED = (TrialState.COMPLETE, TrialState.PRUNED)   # a failed trial does not use the budget
 
 
 def suggest(trial: optuna.Trial, space: dict) -> dict:
@@ -212,12 +214,19 @@ def run_hpo(cfg: dict, hpo: dict, train_frame, val_frame) -> dict:
                                       "best_iteration": fit.best_iteration or 0})
                 return ap
 
-        done = sum(t.state in FINISHED for t in study.trials)
-        remaining = max(hpo["n_trials"] - done, 0)
-        log.info("study %s: %d finished, running %d more", sname, done, remaining)
-        if remaining:
-            study.optimize(objective, n_trials=remaining, timeout=hpo.get("timeout"),
-                           catch=(Exception,))
+        def n_state(states) -> int:
+            return sum(t.state in states for t in study.trials)
+
+        max_fail = hpo.get("max_fail", 5)
+        log.info("study %s: %d counted, %d failed", sname, n_state(COUNTED),
+                 n_state((TrialState.FAIL,)))
+        while n_state(COUNTED) < hpo["n_trials"]:
+            if n_state((TrialState.FAIL,)) >= max_fail:
+                raise RuntimeError(f"Study {sname}: {max_fail} trials failed, see the log")
+            study.optimize(objective, n_trials=hpo["n_trials"] - n_state(COUNTED),
+                           timeout=hpo.get("timeout"), catch=(Exception,))
+            if hpo.get("timeout"):
+                break   # the time limit is for the whole call
 
         counts = {s.name.lower(): sum(t.state == s for t in study.trials) for s in FINISHED}
         if counts["complete"] == 0:
