@@ -1,0 +1,10 @@
+# One file per dataset. The FRAUD_DATASET environment variable selects the file
+# (ieee-cis selects ieee_cis.yaml, sparkov selects sparkov.yaml). The default is ieee-cis.
+# data_root null means <project root>/datasets. The FRAUD_DATA_ROOT environment variable overrides it.
+# Raw files are in <data root>/<raw_subdir>. The split is in <data root>/<split_subdir>.
+data_root: null
+raw_subdir: ieee-cis
+split_subdir: ieee-cis/processed
+train_frac: 0.8
+val_frac: 0.1
+gap_days: 0.0

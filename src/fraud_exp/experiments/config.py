@@ -16,11 +16,13 @@ from omegaconf import OmegaConf
 CONFIG_DIR = Path(__file__).resolve().parents[3] / "configs"
 
 
+def data_override() -> list[str]:
+    """FRAUD_DATASET (ieee-cis or sparkov) selects the file configs/data/<dataset>.yaml."""
+    dataset = os.environ.get("FRAUD_DATASET")
+    return [f"data={dataset.replace('-', '_')}"] if dataset else []
+
+
 def load_config(overrides: list[str] | None = None, name: str = "config") -> dict:
     with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base=None):
-        cfg = compose(config_name=name, overrides=overrides or [])
-    cfg = OmegaConf.to_container(cfg, resolve=True)
-    dataset = os.environ.get("FRAUD_DATASET")   # raw data in <data root>/<dataset>
-    if dataset:                                  # split in <data root>/<dataset>/processed
-        cfg["data"]["raw_subdir"], cfg["data"]["split_subdir"] = dataset, f"{dataset}/processed"
-    return cfg
+        cfg = compose(config_name=name, overrides=[*data_override(), *(overrides or [])])
+    return OmegaConf.to_container(cfg, resolve=True)

@@ -1,9 +1,0 @@
-# null means <project root>/datasets. The FRAUD_DATA_ROOT environment variable overrides both.
-# The FRAUD_DATASET environment variable (for example sparkov) sets raw_subdir to its value and
-# split_subdir to <value>/processed.
-data_root: null
-raw_subdir: ieee-cis
-split_subdir: ieee-cis/processed
-train_frac: 0.8
-val_frac: 0.1
-gap_days: 0.0

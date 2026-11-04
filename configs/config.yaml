@@ -1,5 +1,5 @@
 defaults:
-  - data: ieee_temporal
+  - data: ieee_cis
   - model: logreg_embed
   - _self_
 
