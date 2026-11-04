@@ -89,18 +89,3 @@ def log_metrics(metrics: dict, prefix: str = "", step: int | None = None) -> Non
     clean = {f"{prefix}{k}": float(v) for k, v in metrics.items()
              if isinstance(v, int | float | np.number) and np.isfinite(v)}
     mlflow.log_metrics(clean, step=step)
-
-
-def find_finished_run(tracking_uri: str, experiment: str, stage: str, config_hash: str,
-                      variant: str, seed: int):
-    """Return the newest FINISHED run with the same stage, config hash, variant and seed."""
-    mlflow.set_tracking_uri(tracking_uri)
-    if mlflow.get_experiment_by_name(experiment) is None:
-        return None
-    runs = mlflow.search_runs(
-        experiment_names=[experiment], max_results=1, order_by=["attributes.start_time DESC"],
-        filter_string=(f"attributes.status = 'FINISHED' and tags.stage = '{stage}' and "
-                       f"tags.config_hash = '{config_hash}' and tags.variant = '{variant}' "
-                       f"and tags.seed = '{seed}'"),
-        output_format="list")
-    return runs[0] if runs else None
