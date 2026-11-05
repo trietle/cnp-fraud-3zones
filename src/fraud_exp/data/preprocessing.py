@@ -39,8 +39,9 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
 
     time     hour and dow of TransactionDT (relative, the start date is unknown)
     amount   amt_log and amt_cents (fractional part, a hint of foreign currency)
-    D gaps   D{x}n = day - D{x} replaces D{x}. D{x} counts days since an event and grows with
-             time, D{x}n is the calendar day of that event and stays comparable across windows.
+    D gaps   D{x}n = day - D{x} replaces D{x} when the data has more than one D column.
+             D{x} counts days since an event and grows with time. D{x}n is the calendar day
+             of that event and stays comparable across windows.
     strings  email provider and suffix, device name, OS name, browser name
     """
     new = {}
@@ -52,11 +53,12 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
         amt = df["TransactionAmt"]
         new["amt_log"] = np.log1p(amt)
         new["amt_cents"] = (amt - np.floor(amt)).round(3)
-    if TIME_COL in df:
+    present = [c for c in D_COLS if c in df]
+    use_d = TIME_COL in df and len(present) > 1   # D1 alone (Sparkov) would give a card id
+    if use_d:
         day = df[TIME_COL] // 86400
-        for c in D_COLS:
-            if c in df:
-                new[f"{c}n"] = day - df[c]
+        for c in present:
+            new[f"{c}n"] = day - df[c]
     for c in ("P_emaildomain", "R_emaildomain"):
         if c in df:
             s = df[c].astype("object").where(df[c].notna()).str.lower()
@@ -72,7 +74,7 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     if "id_31" in df:
         s = df["id_31"].astype("object").where(df["id_31"].notna()).str.lower()
         new["browser_name"] = s.str.replace(r"\s*\d.*$", "", regex=True)
-    out = df.drop(columns=[c for c in D_COLS if c in df and TIME_COL in df])
+    out = df.drop(columns=present) if use_d else df
     return pd.concat([out, pd.DataFrame(new, index=df.index)], axis=1)
 
 
