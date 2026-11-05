@@ -3,6 +3,11 @@
 Budget semantics: hpo.n_trials is the TOTAL number of complete and pruned trials in the study.
 A failed trial does not use the budget, so it is replaced by a new one. The study stops with an
 error when hpo.max_fail (default 5) trials have failed. Re-running a study resumes it.
+
+Re-ranking: one seed makes the best trial partly luck. After the study, the hpo.rerank_n best
+complete trials are trained again with each seed in hpo.rerank_seeds. These seeds are not used by
+the search. The trial with the highest mean validation AP gives the final parameters. The table
+goes to <study>_rerank.json and is reused when the study is run again.
 Objective: validation average precision of the best iteration or epoch.
 Pruning: MLP and ResNet attention report validation AP per epoch. LightGBM reports validation AP
 and XGBoost reports validation aucpr every `report_every` iterations. Pruner compares like with
@@ -20,6 +25,7 @@ from pathlib import Path
 
 import mlflow
 import optuna
+import yaml
 from optuna.trial import TrialState
 
 from fraud_exp.evaluation.metrics import evaluate
@@ -47,7 +53,13 @@ def suggest(trial: optuna.Trial, space: dict) -> dict:
             out[name] = trial.suggest_categorical(name, spec["choices"])
         else:
             raise ValueError(f"unknown space type {kind} for {name}")
-    if isinstance(out.get("hidden_dims"), str):   # "256x128" -> [256, 128]
+    return decode_params(out)
+
+
+def decode_params(params: dict) -> dict:
+    """Turn stored trial parameters into model parameters, for example "256x128" to [256, 128]."""
+    out = dict(params)
+    if isinstance(out.get("hidden_dims"), str):
         out["hidden_dims"] = [int(h) for h in out["hidden_dims"].split("x")]
     return out
 
@@ -165,6 +177,33 @@ def make_study(cfg: dict, hpo: dict, optuna_dir: Path) -> optuna.Study:
     return study
 
 
+def rerank(study: optuna.Study, cfg: dict, hpo: dict, train, val, out: Path, sname: str) -> dict:
+    """Train the best complete trials again on fresh seeds and rank them by the mean val AP."""
+    path = out / f"{sname}_rerank.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    seeds = hpo["rerank_seeds"]
+    top = sorted((t for t in study.trials if t.state == TrialState.COMPLETE),
+                 key=lambda t: t.value, reverse=True)[:hpo["rerank_n"]]
+    rows = []
+    for t in top:
+        params = decode_params(t.params)
+        aps = []
+        for sd in seeds:
+            seed_everything(sd, cfg.get("deterministic", True))
+            mcfg = {**cfg["model"], "params": apply_params(cfg["model"].get("params", {}), params)}
+            model = build_model(mcfg, sd)
+            model.fit(train, val, cfg)
+            aps.append(evaluate(val.y, model.predict_proba(val.X))["average_precision"])
+            log.info("rerank trial %d seed %d: val AP %.4f", t.number, sd, aps[-1])
+        rows.append({"trial": t.number, "search_ap": t.value, "rerank_aps": aps,
+                     "rerank_mean": sum(aps) / len(aps), "params": t.params})
+    rows.sort(key=lambda r: r["rerank_mean"], reverse=True)
+    res = {"seeds": seeds, "n": len(rows), "ranking": rows}
+    path.write_text(json.dumps(res, indent=2))
+    return res
+
+
 def run_hpo(cfg: dict, hpo: dict, train_frame, val_frame) -> dict:
     """Run or resume a study. There is deliberately no test data argument."""
     seed_everything(cfg["seed"], cfg.get("deterministic", True))
@@ -231,21 +270,40 @@ def run_hpo(cfg: dict, hpo: dict, train_frame, val_frame) -> dict:
         counts = {s.name.lower(): sum(t.state == s for t in study.trials) for s in FINISHED}
         if counts["complete"] == 0:
             raise RuntimeError(f"Study {sname} has no completed trials: {counts}")
+        rr = rerank(study, cfg, hpo, train, val, out, sname) if hpo.get("rerank_n") else None
+        best = rr["ranking"][0] if rr else None
         summary = {"study": sname, "model": cfg["model"]["name"], "variant": cfg["variant"],
                    "seed": cfg["seed"], "budget_n_trials": hpo["n_trials"],
                    "timeout": hpo.get("timeout"), "sampler_seed": hpo["sampler_seed"],
                    "pruner": "median" if hpo.get("prune", True) else "none",
                    **{f"n_{k}": v for k, v in counts.items()},
-                   "best_value": study.best_value, "best_trial": study.best_trial.number,
-                   "best_params": study.best_params, "objective": "val_average_precision",
+                   "best_value": best["rerank_mean"] if rr else study.best_value,
+                   "best_trial": best["trial"] if rr else study.best_trial.number,
+                   "best_params": best["params"] if rr else study.best_params,
+                   "search_best_trial": study.best_trial.number,
+                   "rerank_seeds": rr["seeds"] if rr else None,
+                   "objective": "val_average_precision",
                    "mlflow_run_id": parent.info.run_id}
         (out / f"{sname}_summary.json").write_text(json.dumps(summary, indent=2))
+        (out / f"{sname}_tuned.yaml").write_text(tuned_yaml(summary))
         study.trials_dataframe().to_csv(out / f"{sname}_trials.csv", index=False)
         mlflow.log_dict(summary, "hpo_summary.json")
         mlflow.log_artifact(str(out / f"{sname}_trials.csv"))
         tracking.log_metrics({"best_val_average_precision": summary["best_value"],
                               **{f"n_{k}": v for k, v in counts.items()}})
         return summary
+
+
+def tuned_yaml(summary: dict) -> str:
+    """Best parameters as a file for configs/tuned/<dataset>/<model>.yaml (package model)."""
+    p = decode_params(summary["best_params"])
+    if "plr_d" in p:
+        p["plr"] = {"d": p.pop("plr_d")}
+    body = yaml.safe_dump({"params": p}, sort_keys=False, default_flow_style=None)
+    head = (f"# @package model\n# Study {summary['study']} (seed {summary['seed']}), best trial "
+            f"{summary['best_trial']}, mean val AP {summary['best_value']:.4f} on seeds "
+            f"{summary['rerank_seeds']}.\n")
+    return head + body
 
 
 def override_string(summary: dict) -> str:

@@ -2,6 +2,8 @@ study: tier1_mlp_s{seed}
 n_trials: 50
 timeout: null
 sampler_seed: 95
+rerank_n: 5               # best complete trials trained again after the search
+rerank_seeds: [1, 2, 3]   # fresh seeds, the search used only the seed of the run
 prune: true
 pruner_startup: 5
 pruner_warmup: 3     # steps are epochs for the MLP

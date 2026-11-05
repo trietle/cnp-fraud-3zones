@@ -8,6 +8,8 @@ baseline_trial: {depth: 8, learning_rate: 0.05, l2_leaf_reg: 3.0, random_strengt
 n_trials: 50
 timeout: null
 sampler_seed: 95
+rerank_n: 5               # best complete trials trained again after the search
+rerank_seeds: [1, 2, 3]   # fresh seeds, the search used only the seed of the run
 prune: true
 pruner_startup: 5
 pruner_warmup: 200    # steps are iterations. Optuna prunes only from step 200, so the report at 100 is never pruned
