@@ -3,6 +3,7 @@
 Each day, the k cards with the highest score are the alerts. A transaction without uid is its own
 card (a virtual single-use card). Reads the saved scores of every seed, no model is trained.
 Mean over days for each seed, then mean ± std over seeds. The 95% CI resamples test days.
+Days without a fraudulent card are left out of both CP_k and NCP_k (n_days_used counts the others).
 Writes card_precision.csv to <OUT_ROOT>_<suffix>/tier1_multiseed/.
 
 Example: uv run python scripts/card_precision.py --seeds 95 96 97 98 99
@@ -34,7 +35,8 @@ for name in common:
     for k in K_GRID:
         per_seed = [card_precision_by_day(y_te, v["test"][name], day_te, entity, k)
                     for v in preds_by_seed.values()]
-        row = dict(model=name, k=k)
+        n_used = int(np.isfinite(per_seed[0][1]).sum())   # days with a fraudulent card
+        row = dict(model=name, k=k, n_days_used=n_used)
         for label, i in (("cp", 1), ("ncp", 2)):
             mat = np.array([p[i] for p in per_seed])         # seeds x days, NaN = no fraud card
             by_seed = np.nanmean(mat, axis=1)

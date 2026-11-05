@@ -153,7 +153,11 @@ def card_precision_by_day(y, score, day_ids, entity, k: int):
     highest score are the alerts. A card is fraudulent on a day when one of its transactions
     that day is fraud. CP_k = detected fraudulent cards / k. NCP_k = CP_k / Gamma, where
     Gamma = 1 if the number of fraudulent cards g >= k, else g / k.
-    Returns (days, cp, ncp). ncp is NaN on days without a fraudulent card.
+    Returns (days, cp, ncp). Both are NaN on days without a fraudulent card.
+    On such a day CP_k is 0 for every classifier, so it cannot tell models apart, and NCP_k is
+    0 / 0. The day is left out of both means, so CP_k and NCP_k average the same days. Whether
+    a day has a fraudulent card depends on the labels only, never on the model, so the
+    comparison between models is not biased by leaving these days out.
     """
     df = pd.DataFrame({"d": np.asarray(day_ids), "e": np.asarray(entity),
                        "s": np.asarray(score, dtype=float), "y": np.asarray(y)})
@@ -163,6 +167,6 @@ def card_precision_by_day(y, score, day_ids, entity, k: int):
         g = int(day["y"].sum())
         c = day.nlargest(k, "s")["y"].sum() / k
         days.append(d)
-        cp.append(c)
+        cp.append(c if g > 0 else np.nan)       # no fraudulent card: the day is not scored
         ncp.append(c / (1.0 if g >= k else g / k) if g > 0 else np.nan)
     return np.array(days), np.array(cp), np.array(ncp)
