@@ -30,6 +30,52 @@ MISSING = "__MISSING__"
 DEFAULT_EXTRA_CAT = ["card1", "card2", "card3", "card5", "addr1", "addr2"]
 
 
+D_COLS = [f"D{i}" for i in (*range(1, 9), *range(10, 16))]   # D9 is not a time gap
+
+
+def add_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Row-wise features. Each row uses only its own values, so train, val and test can differ
+    in nothing but their rows. A source column that is missing (another dataset) is skipped.
+
+    time     hour and dow of TransactionDT (relative, the start date is unknown)
+    amount   amt_log and amt_cents (fractional part, a hint of foreign currency)
+    D gaps   D{x}n = day - D{x} replaces D{x}. D{x} counts days since an event and grows with
+             time, D{x}n is the calendar day of that event and stays comparable across windows.
+    strings  email provider and suffix, device name, OS name, browser name
+    """
+    new = {}
+    if TIME_COL in df:
+        t = df[TIME_COL].to_numpy()
+        new["hour"] = (t // 3600) % 24
+        new["dow"] = (t // 86400) % 7
+    if "TransactionAmt" in df:
+        amt = df["TransactionAmt"]
+        new["amt_log"] = np.log1p(amt)
+        new["amt_cents"] = (amt - np.floor(amt)).round(3)
+    if TIME_COL in df:
+        day = df[TIME_COL] // 86400
+        for c in D_COLS:
+            if c in df:
+                new[f"{c}n"] = day - df[c]
+    for c in ("P_emaildomain", "R_emaildomain"):
+        if c in df:
+            s = df[c].astype("object").where(df[c].notna()).str.lower()
+            new[f"{c}_provider"] = s.str.split(".").str[0]
+            new[f"{c}_suffix"] = s.str.split(".").str[-1]
+    if "DeviceInfo" in df:
+        s = df["DeviceInfo"].astype("object").where(df["DeviceInfo"].notna()).str.lower()
+        name = s.str.split(r"[-\s/]|build", n=1, regex=True).str[0]
+        new["device_name"] = name.str.replace(r"^rv:.*$", "rv", regex=True)   # rv:57.0 is a version
+    if "id_30" in df:
+        s = df["id_30"].astype("object").where(df["id_30"].notna()).str.lower()
+        new["os_name"] = s.str.split(" ").str[0]
+    if "id_31" in df:
+        s = df["id_31"].astype("object").where(df["id_31"].notna()).str.lower()
+        new["browser_name"] = s.str.replace(r"\s*\d.*$", "", regex=True)
+    out = df.drop(columns=[c for c in D_COLS if c in df and TIME_COL in df])
+    return pd.concat([out, pd.DataFrame(new, index=df.index)], axis=1)
+
+
 @dataclass
 class Preprocessor:
     use_time: bool = False
@@ -72,6 +118,7 @@ class Preprocessor:
 
     def fit(self, train: pd.DataFrame) -> Preprocessor:
         """Fit on TRAIN only."""
+        train = add_features(train)
         excluded = {ID_COL, TARGET} | (set() if self.use_time else {TIME_COL})
         cols = [c for c in train.columns if c not in excluded]
         if self.drop_regex:
@@ -151,7 +198,7 @@ class Preprocessor:
     def transform(self, df: pd.DataFrame, name: str = "") -> Dataset:
         if not self.fitted:
             raise RuntimeError("Preprocessor must be fitted on train first")
-        X = self._encode(df)
+        X = self._encode(add_features(df))
         if self.numeric_transform == "quantile":
             q = self.quantile.transform(X[self.num_cols].to_numpy())
             X[self.num_cols] = q.astype("float32")
