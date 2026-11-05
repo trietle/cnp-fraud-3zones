@@ -181,7 +181,7 @@ def day_block_rates(y, alert, day_codes, draws) -> tuple[np.ndarray, np.ndarray]
     day_codes are integers 0..n_days-1 (one per row). draws has shape (n_boot, n_days) and holds
     the resampled day indices. A resample without positives (negatives) gives NaN recall (FPR).
     """
-    n = int(day_codes.max()) + 1 if len(day_codes) else 0
+    n = draws.shape[1]   # all days, also when a subset of rows misses some days
 
     def per_day(mask):
         return np.bincount(day_codes, weights=mask, minlength=n)
