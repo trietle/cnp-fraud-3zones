@@ -31,6 +31,9 @@ def main() -> None:
     train, val = load_split_frame(split_dir, "train"), load_split_frame(split_dir, "val")
     summary = run_hpo(cfg, hpo, train, val)
     print(json.dumps(summary, indent=2))
+    tuned = f"{summary['study']}_tuned.yaml"
+    print(f"\nParameters as a config file: {tuned} in the hpo folder. For a dataset other than "
+          f"IEEE-CIS copy it to configs/tuned/<dataset>/{cfg['model']['name']}.yaml")
     print("\nReproduce the best config with:\n  uv run python scripts/run_baseline.py "
           f"model={cfg['model']['name']} {override_string(summary)}")
 
