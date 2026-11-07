@@ -3,6 +3,7 @@
 Attributions are matrices (n_rows, n_features) in log odds space.
     tree_shap            TreeSHAP for LightGBM, XGBoost and CatBoost.
     integrated_gradients Integrated gradients for EmbedNet models, summed back to input features.
+    merge_duplicates     adds the attribution of a derived copy (amt_log) to its source column.
 Metrics (all model agnostic, use only a predict function):
     deletion_report      faithfulness. Replace the top k attributed features by a baseline.
     stability            split half agreement of the global importance.
@@ -69,6 +70,25 @@ def integrated_gradients(net, X: np.ndarray, baseline: np.ndarray, steps: int = 
         agg = torch.zeros(len(x), n_feat, device=device).index_add_(1, span, ig)
         out.append(agg.detach().cpu().numpy())
     return np.concatenate(out)
+
+
+DUPLICATE_FEATURES = {"amt_log": "TransactionAmt"}   # derived copy -> source column
+
+
+def merge_duplicates(attr: np.ndarray, names: list[str]) -> np.ndarray:
+    """Add the attribution of a derived copy to its source column and set the copy to zero.
+
+    amt_log is log(1 + TransactionAmt). Trees split on both in the same way, and the networks get
+    the same column twice after log1p and the quantile transform. The attribution of the amount
+    is then split between two columns. The shape and the column order stay the same.
+    """
+    out = np.array(attr, dtype="float64", copy=True)
+    for copy, src in DUPLICATE_FEATURES.items():
+        if copy in names and src in names:
+            i, j = names.index(src), names.index(copy)
+            out[:, i] += out[:, j]
+            out[:, j] = 0.0
+    return out
 
 
 # ------------------------------------------------------------------ metrics

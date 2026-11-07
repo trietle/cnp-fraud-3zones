@@ -26,6 +26,7 @@ from fraud_exp.xai.explain import (
     deletion_report,
     global_importance,
     integrated_gradients,
+    merge_duplicates,
     sparsity,
     stability,
     tree_shap,
@@ -106,7 +107,7 @@ for sample, ix in (("warn", w_pick), ("random", r_pick)):
         attr = tree_shap(model.clf, ds_te.X.iloc[ix], name, getattr(model, "cat_cols", None))
     else:
         attr = integrated_gradients(model.net, X_, base, steps=32, device=model.device)
-    attr_feat = attr if is_tree else fold(attr, cols, pre.ind_src, order)
+    attr_feat = merge_duplicates(attr if is_tree else fold(attr, cols, pre.ind_src, order), order)
     dele = deletion_report(predict, X_, attr, base, ks=KS, seed=XW_SEED)
     dele_m = deletion_report(predict, X_, attr, base, ks=KS, seed=XW_SEED, background=bg)
     stab = stability(attr, top_k=20, seed=XW_SEED)

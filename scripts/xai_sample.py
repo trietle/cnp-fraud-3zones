@@ -36,6 +36,7 @@ from fraud_exp.xai.explain import (  # noqa: E402
     deletion_report,
     global_importance,
     integrated_gradients,
+    merge_duplicates,
     rank_agreement,
     sparsity,
     stability,
@@ -107,6 +108,7 @@ for name in a.models:
             if ind in df:
                 df[src] = df[src] + df.pop(ind)
         attr_feat = df[order].to_numpy()
+    attr_feat = merge_duplicates(attr_feat, order)   # amt_log is a copy of TransactionAmt
     imp = global_importance(attr_feat)
     dele = deletion_report(predict, X_, attr, base, ks=KS, seed=XAI_ROW_SEED)
     dele_m = deletion_report(predict, X_, attr, base, ks=KS, seed=XAI_ROW_SEED, background=bg)
