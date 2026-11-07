@@ -178,15 +178,30 @@ def make_study(cfg: dict, hpo: dict, optuna_dir: Path) -> optuna.Study:
 
 
 def rerank(study: optuna.Study, cfg: dict, hpo: dict, train, val, out: Path, sname: str) -> dict:
-    """Train the best complete trials again on fresh seeds and rank them by the mean val AP."""
+    """Train the best complete trials again on fresh seeds and rank them by the mean val AP.
+
+    The rows are saved to <study>_rerank_partial.json after each trial. A run that was cut off
+    reuses them, so it loses at most the trial in progress. Each fit sets its own seed, so the
+    result is the same as in one uninterrupted run.
+    """
     path = out / f"{sname}_rerank.json"
     if path.exists():
         return json.loads(path.read_text())
+    part = out / f"{sname}_rerank_partial.json"
     seeds = hpo["rerank_seeds"]
     top = sorted((t for t in study.trials if t.state == TrialState.COMPLETE),
                  key=lambda t: t.value, reverse=True)[:hpo["rerank_n"]]
+    done = {}
+    if part.exists():
+        saved = json.loads(part.read_text())
+        if saved["seeds"] == seeds:
+            done = {r["trial"]: r for r in saved["rows"]}
     rows = []
     for t in top:
+        if t.number in done:
+            rows.append(done[t.number])
+            log.info("rerank trial %d: reused from %s", t.number, part.name)
+            continue
         params = decode_params(t.params)
         aps = []
         for sd in seeds:
@@ -198,9 +213,11 @@ def rerank(study: optuna.Study, cfg: dict, hpo: dict, train, val, out: Path, sna
             log.info("rerank trial %d seed %d: val AP %.4f", t.number, sd, aps[-1])
         rows.append({"trial": t.number, "search_ap": t.value, "rerank_aps": aps,
                      "rerank_mean": sum(aps) / len(aps), "params": t.params})
+        part.write_text(json.dumps({"seeds": seeds, "rows": rows}, indent=2))
     rows.sort(key=lambda r: r["rerank_mean"], reverse=True)
     res = {"seeds": seeds, "n": len(rows), "ranking": rows}
     path.write_text(json.dumps(res, indent=2))
+    part.unlink(missing_ok=True)
     return res
 
 
