@@ -18,6 +18,7 @@
 #   TIMEOUT=sec  time limit of the run in seconds (default 86400). colab exec stops after 30 s
 #                without it, so the value must cover the whole study.
 #   SESSION=name session name (default hpo-<dataset>)
+#   HIGH_MEM=1   request the high-RAM machine shape of the T4 (needs Colab Pro or Pro+)
 #   MODELS="a b" models of this run, separated by spaces (default: the MODELS of the notebook).
 #                Use it to split the study into several sessions. Keep the same RUN_SUFFIX in
 #                the notebook, so every session resumes the same studies.
@@ -82,6 +83,13 @@ finish() {
   then
     colab log -s "$SESSION" -o "$LOG" || echo "[WARN] Could not save the session log"
     echo "[OK] Session log: $LOG"
+    # colab exec --env writes the token as a line of code into the session history. Remove it from
+    # the saved log and from the history of the CLI.
+    for f in "$LOG" "$HOME"/.config/colab-cli/history/*
+    do
+      [ -f "$f" ] && sed -i -E 's/(github_pat_|ghp_)[A-Za-z0-9_]+/<redacted>/g' "$f"
+    done
+    echo "[OK] Token removed from the log and the CLI history"
     if [ "$KEEP" = "1" ]
     then
       echo "[OK] Session $SESSION is still running. Stop it with: colab stop -s $SESSION"
@@ -95,8 +103,11 @@ finish() {
 trap finish EXIT
 
 echo "[OK] Notebook: $NOTEBOOK | dataset: $DATASET | mode: $MODE | session: $SESSION | timeout: ${TIMEOUT}s"
-colab new -s "$SESSION" --gpu T4
+MEM_FLAG=()
+[ "${HIGH_MEM:-0}" = "1" ] && MEM_FLAG=(--high-mem)
+colab new -s "$SESSION" --gpu T4 "${MEM_FLAG[@]}"
 SESSION_STARTED=1
+colab status -s "$SESSION" || echo "[WARN] Could not read the machine shape"
 colab drivemount -s "$SESSION"
 # --env puts the token in the remote kernel only. It is visible in the process list of this machine
 # while the command runs.
