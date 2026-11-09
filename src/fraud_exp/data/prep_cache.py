@@ -44,8 +44,11 @@ def cache_key(pre: Preprocessor, dataset_id: str) -> tuple[str, dict]:
     """Hash of everything that changes the preprocessing result of an unfitted preprocessor."""
     import sklearn
 
+    prep = dataclasses.asdict(pre)
+    if prep.get("d_gaps", True):   # the default is left out, so caches built before it stay valid
+        prep.pop("d_gaps", None)
     parts = {"version": PREP_VERSION, "dataset_id": dataset_id,
-             "preprocessor": dataclasses.asdict(pre),
+             "preprocessor": prep,
              "libs": [sklearn.__version__, np.__version__, pd.__version__]}
     blob = json.dumps(parts, sort_keys=True, default=str).encode()
     return hashlib.sha256(blob).hexdigest()[:16], parts

@@ -33,7 +33,7 @@ DEFAULT_EXTRA_CAT = ["card1", "card2", "card3", "card5", "addr1", "addr2"]
 D_COLS = [f"D{i}" for i in (*range(1, 9), *range(10, 16))]   # D9 is not a time gap
 
 
-def add_features(df: pd.DataFrame) -> pd.DataFrame:
+def add_features(df: pd.DataFrame, d_gaps: bool = True) -> pd.DataFrame:
     """Row-wise features. Each row uses only its own values, so train, val and test can differ
     in nothing but their rows. A source column that is missing (another dataset) is skipped.
 
@@ -41,7 +41,9 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     amount   amt_log and amt_cents (fractional part, a hint of foreign currency)
     D gaps   D{x}n = day - D{x} replaces D{x} when the data has more than one D column.
              D{x} counts days since an event and grows with time. D{x}n is the calendar day
-             of that event and stays comparable across windows.
+             of that event and stays comparable across windows. d_gaps=False keeps the raw D{x}
+             columns (Tier 1 of the Colab notebook). D{x}n is a calendar day, so on a chronological
+             split many val and test rows lie above the train maximum.
     strings  email provider and suffix, device name, OS name, browser name
     """
     new = {}
@@ -54,7 +56,8 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
         new["amt_log"] = np.log1p(amt)
         new["amt_cents"] = (amt - np.floor(amt)).round(3)
     present = [c for c in D_COLS if c in df]
-    use_d = TIME_COL in df and len(present) > 1   # D1 alone (Sparkov) would give a card id
+    # D1 alone (Sparkov) would give a card id
+    use_d = d_gaps and TIME_COL in df and len(present) > 1
     if use_d:
         day = df[TIME_COL] // 86400
         for c in present:
@@ -81,6 +84,7 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
 @dataclass
 class Preprocessor:
     use_time: bool = False
+    d_gaps: bool = True           # D{x}n = day - D{x} in place of the raw D{x} (add_features)
     standardize: bool = False
     drop_regex: list[str] = field(default_factory=list)   # feature-group ablation
     encoding: str = "frequency"   # frequency or ordinal
@@ -120,7 +124,7 @@ class Preprocessor:
 
     def fit(self, train: pd.DataFrame) -> Preprocessor:
         """Fit on TRAIN only."""
-        train = add_features(train)
+        train = add_features(train, self.d_gaps)
         excluded = {ID_COL, TARGET} | (set() if self.use_time else {TIME_COL})
         cols = [c for c in train.columns if c not in excluded]
         if self.drop_regex:
@@ -200,7 +204,7 @@ class Preprocessor:
     def transform(self, df: pd.DataFrame, name: str = "") -> Dataset:
         if not self.fitted:
             raise RuntimeError("Preprocessor must be fitted on train first")
-        X = self._encode(add_features(df))
+        X = self._encode(add_features(df, self.d_gaps))
         if self.numeric_transform == "quantile":
             q = self.quantile.transform(X[self.num_cols].to_numpy())
             X[self.num_cols] = q.astype("float32")

@@ -56,6 +56,7 @@ def latency_ms_per_1k(model, X, repeats: int = 3) -> float:
 def make_preprocessor(cfg: dict) -> Preprocessor:
     pc = cfg["model"].get("preprocess", {})
     return Preprocessor(use_time=cfg.get("features", {}).get("use_time", False),
+                        d_gaps=cfg.get("features", {}).get("d_gaps", True),
                         standardize=pc.get("standardize", False),
                         encoding=pc.get("encoding", "frequency"),
                         impute=pc.get("impute", True), min_count=pc.get("min_count", 1),
