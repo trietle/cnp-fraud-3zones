@@ -128,12 +128,6 @@ class CachedPreprocessor:
         _write_atomic(self._dir / "meta.json", lambda p: p.write_text(json.dumps(meta, indent=2)))
         log.info("preprocessing: wrote %s to the cache %s", name, self._dir)
         return ds
-        _write_atomic(path, lambda p: _save_npy(p, arr))
-        meta = self._meta()   # read again, another run may have added a split
-        meta["splits"][name] = want
-        _write_atomic(self._dir / "meta.json", lambda p: p.write_text(json.dumps(meta, indent=2)))
-        log.info("preprocessing: wrote %s to the cache %s", name, self._dir)
-        return ds
 
 
 def prepare(pre: Preprocessor, train_frame: pd.DataFrame, root: Path | None, dataset_id: str,
