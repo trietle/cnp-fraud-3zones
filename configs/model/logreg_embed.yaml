@@ -4,7 +4,8 @@
 # fell from 0.358 to 0.166. Quantile bounds every numeric column. Params are the Optuna ones tuned on
 # this view.
 # HPO: Optuna study tier1_logreg_embed_q_s95 (config configs/hpo/logreg_embed.yaml, TPE sampler
-# seed 95, median pruner, 50 trials, 21 complete and 29 pruned). Best trial 25, val PR AUC 0.4111.
+# seed 95, median pruner, 50 trials, 8 complete and 42 pruned). Re-rank: the 5 best complete trials
+# trained again on seeds 1, 2, 3. Chosen trial 21, mean val PR AUC 0.3855.
 name: logreg_embed
 preprocess:
   standardize: true
@@ -16,9 +17,9 @@ preprocess:
   numeric_transform: quantile
 params:
   optimizer: adamw
-  lr: 0.0016126733081407007
-  weight_decay: 2.169622865253861e-06
-  batch_size: 2048
+  lr: 0.00029476640240726107
+  weight_decay: 9.491957830404988e-06
+  batch_size: 1024
   max_epochs: 30
   patience: 5
   scheduler: none

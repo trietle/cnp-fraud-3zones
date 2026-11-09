@@ -1,6 +1,7 @@
 # MLP with the same input as the ResNet: quantile numerics plus PLR embeddings.
 # HPO: Optuna study tier1_mlp_s95 (config configs/hpo/mlp.yaml, TPE sampler seed 95, median pruner,
-# 50 trials, 11 complete and 39 pruned). Best trial 3, val PR AUC 0.5960. plr d was searched.
+# 50 trials, 10 complete and 40 pruned). Re-rank: the 5 best complete trials trained again on
+# seeds 1, 2, 3. Chosen trial 3, mean val PR AUC 0.5882. plr d was searched.
 name: mlp
 preprocess:
   standardize: true
@@ -11,12 +12,12 @@ preprocess:
   log1p_cols: [TransactionAmt]   # skewed amount, log(1 + x) before scaling
   numeric_transform: quantile
 params:
-  hidden_dims: [256, 128]
-  dropout: 0.23844338968110623
+  hidden_dims: [512, 256]
+  dropout: 0.20163761012644682
   batch_norm: true
   optimizer: adamw
-  lr: 0.0018692249381821325
-  weight_decay: 0.0025583915228569944
+  lr: 0.004560172248047108
+  weight_decay: 3.4829608004164005e-05
   batch_size: 2048
   max_epochs: 30
   patience: 5
@@ -26,4 +27,4 @@ params:
   pos_weight: auto
   amp: false
   device: auto
-  plr: {k: 16, d: 4, sigma: 0.1}
+  plr: {k: 16, d: 8, sigma: 0.1}

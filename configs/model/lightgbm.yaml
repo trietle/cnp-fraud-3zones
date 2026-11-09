@@ -1,6 +1,7 @@
 # LightGBM on raw features: NaN kept natively, categoricals as ordinal codes.
 # HPO: Optuna study tier1_lightgbm_s95 (config configs/hpo/lightgbm.yaml, TPE sampler seed 95,
-# median pruner, 50 trials, 14 complete and 36 pruned). Best trial 3, val PR AUC 0.6231.
+# median pruner, 50 trials, 33 complete and 17 pruned). Re-rank: the 5 best complete trials
+# trained again on seeds 1, 2, 3. Chosen trial 18, mean val PR AUC 0.6399.
 name: lightgbm
 preprocess:
   standardize: false
@@ -12,10 +13,10 @@ params:
   deterministic: true
   n_estimators: 5000
   early_stopping_rounds: 100
-  learning_rate: 0.025598781738868166
-  num_leaves: 67
-  min_child_samples: 11
-  subsample: 0.6515262711486328
-  colsample_bytree: 0.859949510859074
-  reg_lambda: 0.002088843462027738
-  reg_alpha: 0.0011704481352071258
+  learning_rate: 0.03452276959798433
+  num_leaves: 73
+  min_child_samples: 12
+  subsample: 0.8727482227212717
+  colsample_bytree: 0.9180543594771947
+  reg_lambda: 0.0004887513084231662
+  reg_alpha: 0.003688642592529071

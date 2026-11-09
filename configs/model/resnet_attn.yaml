@@ -1,6 +1,7 @@
 # Tier 1 plus quantile and PLR numeric embeddings.
 # HPO: Optuna study tier1_resnet_attn_s95 (config configs/hpo/resnet_attn.yaml, TPE sampler seed 95,
-# median pruner, 50 trials, 19 complete and 31 pruned). Best trial 38, val PR AUC 0.6039.
+# median pruner, 50 trials, 14 complete and 36 pruned). Re-rank: the 5 best complete trials
+# trained again on seeds 1, 2, 3. Chosen trial 11, mean val PR AUC 0.5810.
 # plr d was searched, k and sigma are untuned defaults.
 name: resnet_attn
 preprocess:
@@ -14,15 +15,15 @@ preprocess:
 params:
   arch: blocks
   width: 256
-  depth: 3
+  depth: 4
   n_tokens: 8
   heads: 4
   attention: true
   residual: true
-  dropout: 0.07187090255046749
+  dropout: 0.008469197409341989
   optimizer: adamw
-  lr: 0.0006615734224401679
-  weight_decay: 1.3090729435573999e-06
+  lr: 0.0016664342997545663
+  weight_decay: 1.7780871118994227e-06
   batch_size: 1024
   max_epochs: 30
   patience: 5

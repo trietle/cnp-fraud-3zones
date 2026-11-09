@@ -1,6 +1,7 @@
-# CatBoost with native categoricals on the Tier 1 tree view, tuned params of the notebook.
+# CatBoost with native categoricals on the Tier 1 tree view, tuned params of the Optuna study.
 # HPO: Optuna study tier1_catboost_free_s95 (config configs/hpo/catboost.yaml, TPE sampler seed 95,
-# 50 trials, all complete because the GPU run is not pruned). Best trial 47, val PR AUC 0.6707.
+# 50 trials, all complete because the GPU run is not pruned). Re-rank: the 5 best complete trials
+# trained again on seeds 1, 2, 3. Chosen trial 32, mean val PR AUC 0.6651.
 # max_ctr_complexity and border_count are not set: the 2x2 ablation showed that capping them
 # lowers validation PR AUC. task_type GPU is not bit identical between two runs, use CPU for that.
 # Override with model.params.task_type=CPU.
@@ -16,7 +17,7 @@ params:
   early_stopping_rounds: 100
   bootstrap_type: Bayesian
   depth: 10
-  learning_rate: 0.060717707561199874
-  l2_leaf_reg: 1.9936046639317972
-  random_strength: 0.15821466952563618
-  bagging_temperature: 0.2527795518909028
+  learning_rate: 0.04654479630440058
+  l2_leaf_reg: 4.007135086603377
+  random_strength: 0.29630763542338295
+  bagging_temperature: 0.24497295511163217
