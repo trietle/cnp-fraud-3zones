@@ -10,11 +10,13 @@ Folder <split folder>/prep/<encoding>-<numeric_transform>/
     pre.pkl        the fitted Preprocessor
     X_<split>.npy  transformed features of train, val and test
 
-The arrays of train and val are written by scripts/prepare_data.py. The array of test is written
-the first time the test set is transformed, which happens only after the test gate opens. The key
-changes when the dataset id, a preprocessing setting, PREP_VERSION or a library version changes,
-and then a new folder is used. Increase PREP_VERSION by hand when the code of the preprocessor
-changes. Training never builds a cache. It stops if the cache is missing.
+All three arrays are written once by scripts/prepare_data.py, so every run and every machine
+uses the same preprocessed data. The test array holds features only. The labels and the scores of
+test are still read only after the test gate opens. meta.json keeps the shape and the sha256 of
+each array. Training, HPO and XAI only read the cache and check both. They stop when an array is
+missing, has another shape or another hash, for example a stale file left on Drive. The key
+changes when the dataset id, a preprocessing setting, PREP_VERSION or a library version changes.
+Increase PREP_VERSION by hand when the code of the preprocessor changes.
 """
 
 from __future__ import annotations
@@ -64,6 +66,14 @@ def _write_atomic(path: Path, write) -> None:
     os.replace(tmp, path)
 
 
+def _file_hash(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 24), b""):
+            h.update(block)
+    return h.hexdigest()[:16]
+
+
 def _save_npy(path: Path, arr: np.ndarray) -> None:
     """np.save adds .npy to a path that lacks it, so it writes through a file handle."""
     with open(path, "wb") as f:
@@ -73,8 +83,8 @@ def _save_npy(path: Path, arr: np.ndarray) -> None:
 class CachedPreprocessor:
     """Same interface as Preprocessor. Attributes are passed through to the fitted preprocessor."""
 
-    def __init__(self, pre: Preprocessor, folder: Path, key: str):
-        self._pre, self._dir, self._key = pre, folder, key
+    def __init__(self, pre: Preprocessor, folder: Path, key: str, build: bool = False):
+        self._pre, self._dir, self._key, self._build = pre, folder, key, build
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
@@ -90,18 +100,34 @@ class CachedPreprocessor:
         ids = df[ID_COL].to_numpy()
         meta = self._meta()
         path = self._dir / f"X_{name}.npy"
-        want = {"rows": len(df), "ids": _ids_hash(ids)}
-        if path.exists() and meta["splits"].get(name) == want:
+        want = {"rows": len(df), "ids": _ids_hash(ids), "cols": len(self._pre.feature_names)}
+        saved = meta["splits"].get(name, {})
+        problem = None
+        if not path.exists():
+            problem = "file missing"
+        elif {k: saved.get(k) for k in want} != want:
+            problem = "rows, ids or columns differ from meta.json"
+        elif _file_hash(path) != saved.get("sha256"):
+            problem = "file hash differs from meta.json"
+        if problem is None:
             t0 = time.perf_counter()
             X = pd.DataFrame(np.load(path), columns=self._pre.feature_names, index=df.index)
             log.info("preprocessing: read %s from the cache (%.0f s)", name,
                      time.perf_counter() - t0)
             return self._pre.dataset(X, df, name)
+        if not self._build:
+            raise FileNotFoundError(f"Preprocessing cache {path}: {problem}. Run "
+                                    "scripts/prepare_data.py and upload the prep folder again.")
         ds = self._pre.transform(df, name)
         arr = ds.X.to_numpy()
         if arr.dtype != np.float32:
-            log.warning("preprocessing: %s is %s, not float32. Not cached.", name, arr.dtype)
-            return ds
+            raise TypeError(f"preprocessing: {name} is {arr.dtype}, not float32")
+        _write_atomic(path, lambda p: _save_npy(p, arr))
+        meta = self._meta()
+        meta["splits"][name] = {**want, "sha256": _file_hash(path)}
+        _write_atomic(self._dir / "meta.json", lambda p: p.write_text(json.dumps(meta, indent=2)))
+        log.info("preprocessing: wrote %s to the cache %s", name, self._dir)
+        return ds
         _write_atomic(path, lambda p: _save_npy(p, arr))
         meta = self._meta()   # read again, another run may have added a split
         meta["splits"][name] = want
@@ -131,7 +157,7 @@ def prepare(pre: Preprocessor, train_frame: pd.DataFrame, root: Path | None, dat
                     fitted = pickle.load(f)
                 if fitted.fitted:
                     log.info("preprocessing: cache hit %s", folder)
-                    return CachedPreprocessor(fitted, folder, key)
+                    return CachedPreprocessor(fitted, folder, key, build)
         except Exception as e:   # a broken cache is rebuilt, never trusted
             log.warning("preprocessing: cannot read the cache (%s: %s), fitting again",
                         type(e).__name__, e)
@@ -146,4 +172,4 @@ def prepare(pre: Preprocessor, train_frame: pd.DataFrame, root: Path | None, dat
     _write_atomic(folder / "meta.json", lambda p: p.write_text(json.dumps(meta, indent=2,
                                                                           default=str)))
     log.info("preprocessing: fitted on train and started the cache %s", folder)
-    return CachedPreprocessor(pre, folder, key)
+    return CachedPreprocessor(pre, folder, key, build)

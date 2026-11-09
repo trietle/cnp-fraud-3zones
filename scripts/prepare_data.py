@@ -2,12 +2,14 @@
 
 1. The split (train, val, test parquet and fingerprint.json) is built from the raw files. Raw files
    are only read. An existing split is kept unless --force is given.
-2. The preprocessing cache of train and validation is built for the six models in
-   <split folder>/prep/. The test array is not built here. The final stage writes it after the test
-   gate opens.
+2. The preprocessing cache of train, validation and test is built for the six models in
+   <split folder>/prep/. The test array holds features only, fitted on train. Test labels and
+   scores are read only after the test gate opens. A valid array is kept, a missing or stale one
+   is built again. meta.json keeps its shape and sha256.
 
-Run it once on the laptop and copy the folder <dataset>/processed/ to Drive. Training then reads
-the split and the cache and does no preprocessing.
+Run it once on the laptop and copy the folder <dataset>/processed/ to Drive. Delete the old prep
+folder on Drive first, because an upload does not remove old files. Training then reads the split
+and the cache, checks the hash and does no preprocessing.
 
     uv run python scripts/prepare_data.py
     FRAUD_DATASET=sparkov uv run python scripts/prepare_data.py
@@ -52,13 +54,13 @@ def main() -> None:
                             a.gap_days, a.force)
     print(json.dumps(fp, indent=2))
 
-    train, val = load_split_frame(split_dir, "train"), load_split_frame(split_dir, "val")
+    train, val, test = (load_split_frame(split_dir, s) for s in ("train", "val", "test"))
     for m in MODELS:
         cfg = load_config([f"model={m}"])
         cfg["data"] = {**cfg["data"], "data_root": str(root), "split_subdir": a.split_subdir}
         pre = fit_preprocessor({**cfg, "_dataset_id": fp["id"]}, train, build=True)
-        pre.transform(train, "train")
-        pre.transform(val, "val")
+        for name, frame in (("train", train), ("val", val), ("test", test)):
+            pre.transform(frame, name)
         print(f"[OK] preprocessing cache for {m}")
     print(f"[OK] Cache in {split_dir / 'prep'}")
 
