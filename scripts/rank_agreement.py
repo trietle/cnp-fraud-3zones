@@ -6,7 +6,8 @@ For each daily budget K, Spearman's rho between two numbers of the six models on
 rho and its p-value use the six model means (n = 6, so the power is low). The 95% CI resamples
 test days, with the same resampled days for every model and every metric. The rho of single
 seeds is also given as mean ± std over seeds.
-Writes rank_agreement.csv to <OUT_ROOT>_<suffix>/tier1_multiseed/.
+Writes rank_agreement.csv and rank_agreement_models.csv (PR AUC and new-card recall at K of every
+seed and model) to <OUT_ROOT>_<suffix>/tier1_multiseed/.
 
 Example: uv run python scripts/rank_agreement.py --seeds 95 96 97 98 99
 """
@@ -78,6 +79,11 @@ for k in K_GRID:
                      rho_seed_std=np.std(per_seed, ddof=1) if len(per_seed) > 1 else np.nan))
 out = pd.DataFrame(rows)
 out.to_csv(agg / "rank_agreement.csv", index=False)
+# the values behind rho, one row per seed and model, so the paper can list them
+pd.DataFrame([{"seed": sd, "model": m, "pr_auc": pr[sd, m],
+               **{f"recall_new_k{k}": tp[sd, m, k].sum() / pos_day.sum() for k in K_GRID}}
+              for sd in seeds for m in common]).to_csv(agg / "rank_agreement_models.csv",
+                                                       index=False)
 
 print("\nSpearman rho between PR AUC and new-card recall at K (n = 6 models)")
 print(out.assign(**{"95% CI": "[" + out.ci_low.map("{:+.2f}".format) + ", "
