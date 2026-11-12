@@ -1,0 +1,5 @@
+# @package model
+# Study tier1_lightgbm_s95 (seed 95), best trial 47, mean val AP 0.9047 on seeds [1, 2, 3].
+params: {num_leaves: 61, learning_rate: 0.01272751160321539, min_child_samples: 155,
+  subsample: 0.8924875022020091, colsample_bytree: 0.9412651901880791, reg_lambda: 0.003928686677937569,
+  reg_alpha: 0.2045734551456511}

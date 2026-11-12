@@ -1,0 +1,12 @@
+# @package model
+# Study tier1_resnet_attn_s95 (seed 95), best trial 30, mean val AP 0.7708 on seeds [1, 2, 3].
+params:
+  width: 256
+  depth: 3
+  n_tokens: 8
+  heads: 2
+  dropout: 0.00533911863138483
+  lr: 0.0010052572571149201
+  weight_decay: 3.5941206257505133e-06
+  batch_size: 1024
+  plr: {d: 8}

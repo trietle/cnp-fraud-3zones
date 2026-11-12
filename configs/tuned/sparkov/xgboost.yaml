@@ -1,0 +1,5 @@
+# @package model
+# Study tier1_xgboost_s95 (seed 95), best trial 23, mean val AP 0.9119 on seeds [1, 2, 3].
+params: {max_depth: 9, learning_rate: 0.013525257451809861, min_child_weight: 3.621996910505345,
+  subsample: 0.713014779974472, colsample_bytree: 0.8975666630415695, reg_lambda: 0.00044517455839992233,
+  gamma: 0.10248517509004412}

@@ -1,0 +1,9 @@
+# @package model
+# Study tier1_mlp_s95 (seed 95), best trial 34, mean val AP 0.7331 on seeds [1, 2, 3].
+params:
+  hidden_dims: [512, 256, 128]
+  dropout: 0.10640554917139478
+  lr: 0.0008359164819884596
+  weight_decay: 0.0007599451448289201
+  batch_size: 2048
+  plr: {d: 8}

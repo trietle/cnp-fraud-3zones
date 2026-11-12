@@ -1,0 +1,4 @@
+# @package model
+# Study tier1_catboost_free_s95 (seed 95), best trial 28, mean val AP 0.9049 on seeds [1, 2, 3].
+params: {depth: 10, learning_rate: 0.015301953015317695, l2_leaf_reg: 1.0706924107383609,
+  random_strength: 2.4207023260229765, bagging_temperature: 0.09416021015510154}
