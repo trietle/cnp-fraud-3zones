@@ -66,7 +66,7 @@ def select_threshold(y, p, strategy: str = "max_f1", value: float | None = None)
         # Lowest threshold whose false positive rate on y is still <= value.
         if value is None or not 0 < value < 1:
             raise ValueError("recall_at_fpr needs a target FPR in (0, 1)")
-        fpr, _, thr = roc_curve(y, p)
+        fpr, _, thr = roc_curve(y, p, drop_intermediate=False)
         i = np.searchsorted(fpr, value, side="right") - 1
         return {"strategy": strategy, "threshold": float(thr[i]), "feasible": True,
                 "target": value}
@@ -84,6 +84,8 @@ def threshold_at_fpr(y, p, target: float) -> float:
     """Lowest threshold whose false positive rate on (y, p) is <= target.
 
     Call with VALIDATION data only. Same rule as the strategy recall_at_fpr of select_threshold.
+    drop_intermediate=False keeps every score as a candidate. The default of roc_curve drops the
+    points inside a straight segment and can return a higher threshold than the lowest one.
     """
-    fpr, _, thr = roc_curve(y, p)
+    fpr, _, thr = roc_curve(y, p, drop_intermediate=False)
     return float(thr[np.searchsorted(fpr, target, side="right") - 1])
