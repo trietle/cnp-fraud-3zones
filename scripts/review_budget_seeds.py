@@ -7,6 +7,8 @@ Three parts, all from saved scores. No model is trained. Thresholds come from va
 Writes to <OUT_ROOT>_<suffix>/tier1_multiseed/.
 
 Example: uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99
+Supplementary K grid (part 1 only, writes *_extra_k.csv and keeps the main files):
+    uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99 --k-grid 4 6 13 39 65 129
 """
 
 import argparse
@@ -36,7 +38,11 @@ UID_PARTS = ["card1", "addr1", "D1"]
 SEG_FPR, SEG_K = 0.01, [300, 500]
 
 ap = add_seed_args(argparse.ArgumentParser())
+ap.add_argument("--k-grid", type=int, nargs="+", default=None,
+                help="supplementary K grid. Runs part 1 only and writes *_extra_k.csv files")
 a = ap.parse_args()
+K_GRID = tuple(a.k_grid) if a.k_grid else K_GRID
+EXTRA = "_extra_k" if a.k_grid else ""
 ctx = load_context(a)
 y_va, y_te, val, test = ctx["y_va"], ctx["y_te"], ctx["val"], ctx["test"]
 day_va, day_te = ctx["day_va"], ctx["day_te"]
@@ -77,8 +83,9 @@ for sd, v in preds_by_seed.items():
             curve.append(dict(seed=sd, model=name, k=k, recall_cum=m["recall_cum"],
                               slip_rate=m["slip_rate"], recall_policy_a=m["recall_policy_a"]))
 budget, curve = pd.DataFrame(rows), pd.DataFrame(curve)
-budget.to_csv(agg / "review_budget.csv", index=False)
-curve.to_csv(agg / "review_budget_curve.csv", index=False)
+budget.to_csv(agg / f"review_budget{EXTRA}.csv", index=False)
+if not EXTRA:
+    curve.to_csv(agg / "review_budget_curve.csv", index=False)
 
 TABLES = [("recall_cum", "Cumulative recall (BLOCK plus WARN)"),
           ("recall_policy_a", "Recall of policy A (review the top K only)"),
@@ -118,7 +125,7 @@ for name in order:
         ci_rows.append(dict(model=name, k=k, ci_low=lo, ci_high=hi,
                             diff_vs_a_low=dlo, diff_vs_a_high=dhi))
 ci = pd.DataFrame(ci_rows)
-ci.to_csv(agg / "review_budget_recall_ci.csv", index=False)
+ci.to_csv(agg / f"review_budget_recall_ci{EXTRA}.csv", index=False)
 print("\nCumulative recall, bootstrap 95% CI over test days")
 print(ci.assign(ci=lambda d: "[" + d.ci_low.map("{:.3f}".format) + ", "
                 + d.ci_high.map("{:.3f}".format) + "]")
@@ -127,6 +134,8 @@ print("\nThree zones minus policy A: the zones beat A when the interval excludes
 print(ci.assign(ci=lambda d: "[" + d.diff_vs_a_low.map("{:.3f}".format) + ", "
                 + d.diff_vs_a_high.map("{:.3f}".format) + "]")
       .pivot(index="model", columns="k", values="ci").reindex(order).to_string())
+if EXTRA:
+    raise SystemExit(f"\nSupplementary K grid {K_GRID}: files *{EXTRA}.csv in {agg}")
 
 fig, axes = plt.subplots(1, 2, figsize=(13, 4.5))
 for ax, (col, title) in zip(axes, [("recall_cum", "Fraud caught (recall)"),
