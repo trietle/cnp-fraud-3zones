@@ -49,6 +49,28 @@ def zone_masks(score, day_ids, k: int, t_block: float):
     return block, warn, block | warn
 
 
+def zone_masks_one_per_card(score, day_ids, entity, k: int, t_block: float):
+    """Boolean masks (block, warn, alert) with at most one Warn row per card and day.
+
+    Block is the same as in zone_masks. A card that has a Block row on a day is handled that day,
+    so none of its rows can be a Warn row on that day. Among the other rows, each card keeps only
+    its highest score of the day (ties go to the earlier row), and the k highest of these cards
+    are Warn. A day can have fewer than k Warn rows. A row without uid is its own card, so the
+    entity of such a row must be unique (see card_groups.test_entities).
+    """
+    score, day_ids = np.asarray(score, dtype=float), np.asarray(day_ids)
+    block = score >= t_block
+    df = pd.DataFrame({"d": day_ids, "e": np.asarray(entity), "s": score})
+    pairs = pd.MultiIndex.from_frame(df[["d", "e"]])
+    blocked_card_day = pairs.isin(pairs[block].unique())
+    cand = df[~block & ~blocked_card_day]
+    best = cand.loc[cand.groupby(["d", "e"])["s"].idxmax()].sort_index()   # one row per card-day
+    top = best.sort_values(["d", "s"], ascending=[True, False], kind="stable").groupby("d").head(k)
+    warn = np.zeros(len(df), dtype=bool)
+    warn[top.index.to_numpy()] = True
+    return block, warn, block | warn
+
+
 def daily_topn_mask(score, day_ids, n_by_day: dict) -> np.ndarray:
     """True for the n_by_day[day] highest scores of every day. Ties are broken by row order."""
     score, day_ids = np.asarray(score, dtype=float), np.asarray(day_ids)
