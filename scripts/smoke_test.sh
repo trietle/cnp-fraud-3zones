@@ -43,12 +43,12 @@ uv run ruff check .
 echo "=== IEEE-CIS | suffix $SUFFIX | seeds $SEEDS | n_boot $N_BOOT ==="
 (unset FRAUD_DATASET OUT_ROOT
  pool aggregate_seeds review_budget_seeds eval_card_groups rank_agreement \
-      model_selection card_precision ensemble_vote fixed_warn_threshold)
+      model_selection card_precision ensemble_vote fixed_warn_threshold segmented_warn)
 
 # Spearman and model selection by new cards are IEEE-CIS only.
 echo "=== Sparkov | suffix $SUFFIX | seeds $SEEDS | n_boot $N_BOOT ==="
 (export FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_out
  pool aggregate_seeds review_budget_seeds eval_card_groups card_precision \
-      fixed_warn_threshold)
+      fixed_warn_threshold segmented_warn)
 
 echo "[OK] Done. See tier1_multiseed/ in fraud_baselines_out_${SUFFIX}/ and sparkov_out_${SUFFIX}/"
