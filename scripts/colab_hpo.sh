@@ -18,8 +18,11 @@
 #   TIMEOUT=sec  time limit of the run in seconds (default 86400). colab exec stops after 30 s
 #                without it, so the value must cover the whole study.
 #   SESSION=name session name (default hpo-<dataset>)
+#   MODELS="a b" models of this run, separated by spaces (default: the MODELS of the notebook).
+#                Use it to split the study into several sessions. Keep the same RUN_SUFFIX in
+#                the notebook, so every session resumes the same studies.
 #
-# The notebook file is not changed. SMOKE_TEST is set in a temporary copy.
+# The notebook file is not changed. SMOKE_TEST and MODELS are set in a temporary copy.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -54,6 +57,21 @@ sed -E "s/SMOKE_TEST = (True|False)/SMOKE_TEST = ${SMOKE}/" "$NOTEBOOK" > "$RUN_
 if ! grep -q "SMOKE_TEST = ${SMOKE}" "$RUN_NB"
 then
   echo "[ERROR] SMOKE_TEST line not found in $NOTEBOOK" >&2; rm -f "$RUN_NB"; exit 1
+fi
+if [ -n "${MODELS:-}" ]
+then
+  for m in $MODELS
+  do
+    case "$m" in
+      logreg_embed|lightgbm|xgboost|catboost|mlp|resnet_attn) ;;
+      *) echo "[ERROR] Unknown model '$m'" >&2; rm -f "$RUN_NB"; exit 1 ;;
+    esac
+  done
+  # The notebook is JSON, so its quotes are escaped as \" . Two backslashes in the sed replacement give one.
+  MODEL_LIST="$(printf '\\\\"%s\\\\", ' $MODELS)"
+  sed -i -E "s/MODELS = \[[^]]*\]/MODELS = [${MODEL_LIST%, }]/" "$RUN_NB"
+  WANT="$(printf '\\"%s\\", ' $MODELS)"
+  grep -qF "MODELS = [${WANT%, }]" "$RUN_NB" || { echo "[ERROR] MODELS line not found in $NOTEBOOK" >&2; rm -f "$RUN_NB"; exit 1; }
 fi
 
 SESSION_STARTED=0
