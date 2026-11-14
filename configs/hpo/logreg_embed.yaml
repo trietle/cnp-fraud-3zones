@@ -1,5 +1,8 @@
 study: tier1_logreg_embed_q_s{seed}
 # Same budget and sampler seed as the MLP study so the two are comparable.
+# Trial 0 is the previous best of configs/model (enqueue_trial). It is tuned on the raw features, so it is a
+# reference on the current features and every model starts from the same kind of trial 0.
+baseline_trial: {lr: 0.0016126733081407007, weight_decay: 2.169622865253861e-06, batch_size: 2048}
 n_trials: 50
 timeout: null
 sampler_seed: 95

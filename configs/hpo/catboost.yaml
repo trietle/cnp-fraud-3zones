@@ -1,10 +1,11 @@
 study: tier1_catboost_free_s{seed}
 # Same budget and sampler seed as the other studies so they are comparable.
 # max_ctr_complexity and border_count stay at CatBoost defaults, same as configs/model/catboost.yaml.
-# Trial 0 is the untuned baseline (enqueue_trial), so the tuned result cannot fall below it on validation.
-baseline_trial: {depth: 8, learning_rate: 0.05, l2_leaf_reg: 3.0, random_strength: 1.0, bagging_temperature: 1.0}
 # Study name tier1_catboost_free_s95. The first run used s42. The old tier1_catboost_s42 had the memory settings fixed.
 # Pruning steps are boosting iterations. The PRAUC metric is computed every report_every iterations.
+# Trial 0 is the previous best of configs/model (enqueue_trial). It is tuned on the raw features, so it is a
+# reference on the current features and every model starts from the same kind of trial 0.
+baseline_trial: {depth: 10, learning_rate: 0.060717707561199874, l2_leaf_reg: 1.9936046639317972, random_strength: 0.15821466952563618, bagging_temperature: 0.2527795518909028}
 n_trials: 50
 timeout: null
 sampler_seed: 95

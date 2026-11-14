@@ -1,6 +1,9 @@
 study: tier1_resnet_attn_s{seed}
 # Same budget and sampler seed as the MLP study so the two are comparable.
 # width / n_tokens must give a token size divisible by heads. All choices below do.
+# Trial 0 is the previous best of configs/model (enqueue_trial). It is tuned on the raw features, so it is a
+# reference on the current features and every model starts from the same kind of trial 0.
+baseline_trial: {width: 256, depth: 3, n_tokens: 8, heads: 4, dropout: 0.07187090255046749, lr: 0.0006615734224401679, weight_decay: 1.3090729435573999e-06, batch_size: 1024, plr_d: 8}
 n_trials: 50
 timeout: null
 sampler_seed: 95

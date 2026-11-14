@@ -1,5 +1,8 @@
 study: tier1_lightgbm_s{seed}
 # Budget: n_trials is the TOTAL finished trials per study. Resuming only adds the missing ones.
+# Trial 0 is the previous best of configs/model (enqueue_trial). It is tuned on the raw features, so it is a
+# reference on the current features and every model starts from the same kind of trial 0.
+baseline_trial: {num_leaves: 67, learning_rate: 0.025598781738868166, min_child_samples: 11, subsample: 0.6515262711486328, colsample_bytree: 0.859949510859074, reg_lambda: 0.002088843462027738, reg_alpha: 0.0011704481352071258}
 n_trials: 50
 timeout: null
 sampler_seed: 95
@@ -8,7 +11,7 @@ rerank_seeds: [1, 2, 3]   # fresh seeds, the search used only the seed of the ru
 prune: true
 report_every: 25
 pruner_startup: 5
-pruner_warmup: 50    # steps are iterations for GBDT
+pruner_warmup: 200   # steps are iterations. Late start so a small learning rate is not cut early
 space:
   num_leaves: {type: int, low: 15, high: 255, log: true}
   learning_rate: {type: float, low: 0.01, high: 0.2, log: true}

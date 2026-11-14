@@ -1,4 +1,7 @@
 study: tier1_mlp_s{seed}
+# Trial 0 is the previous best of configs/model (enqueue_trial). It is tuned on the raw features, so it is a
+# reference on the current features and every model starts from the same kind of trial 0.
+baseline_trial: {hidden_dims: "256x128", dropout: 0.23844338968110623, lr: 0.0018692249381821325, weight_decay: 0.0025583915228569944, batch_size: 2048, plr_d: 4}
 n_trials: 50
 timeout: null
 sampler_seed: 95

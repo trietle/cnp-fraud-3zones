@@ -1,4 +1,7 @@
 study: tier1_xgboost_s{seed}
+# Trial 0 is the previous best of configs/model (enqueue_trial). It is tuned on the raw features, so it is a
+# reference on the current features and every model starts from the same kind of trial 0.
+baseline_trial: {max_depth: 12, learning_rate: 0.07670769310800687, min_child_weight: 1.2000318072793215, subsample: 0.8658397295144843, colsample_bytree: 0.6232816322748336, reg_lambda: 0.014953593190800864, gamma: 0.0003745966402434048}
 n_trials: 50
 timeout: null
 sampler_seed: 95
@@ -7,7 +10,7 @@ rerank_seeds: [1, 2, 3]   # fresh seeds, the search used only the seed of the ru
 prune: true
 report_every: 25
 pruner_startup: 5
-pruner_warmup: 50
+pruner_warmup: 200   # steps are iterations. Late start so a small learning rate is not cut early
 space:
   max_depth: {type: int, low: 3, high: 12}
   learning_rate: {type: float, low: 0.01, high: 0.2, log: true}
