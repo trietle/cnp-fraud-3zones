@@ -4,9 +4,8 @@ Exit code 0 means done (skip it), 1 means run it. Nothing is trained or changed 
 
     dev       frozen record with the same config hash, validation scores and the model file
     final     test scores and test metrics written after the frozen record
-    analysis  rows of the model in zones.csv, recall_at_fpr.csv and xai_warn_metrics.csv
-    tail      xai_metrics.csv has a row for every model in --models, and the calibration
-              files of the seed exist
+    analysis  rows of the model in zones.csv and recall_at_fpr.csv
+    tail      the calibration files of the seed exist
 
 Example: uv run python scripts/stage_done.py --model lightgbm --seed 96 --stage dev
 """
@@ -41,15 +40,14 @@ def check() -> tuple[bool, str]:
     d = layout.seed_dir(a.seed, a.out_root, a.run_suffix)
     metrics = d / "metrics"
     if a.stage == "tail":
-        ok = has_rows(metrics / "xai_metrics.csv", a.models) and all(
-            (metrics / f).exists()
-            for f in ("calibration_crossfit.csv", "platt_fpr_comparison.csv"))
-        return ok, "xai_metrics.csv or calibration files missing"
+        ok = all((metrics / f).exists()
+                 for f in ("calibration_crossfit.csv", "platt_fpr_comparison.csv"))
+        return ok, "calibration files missing"
     name = a.model
     if name is None:
         raise SystemExit("--model is needed for this stage")
     if a.stage == "analysis":
-        files = ("zones.csv", "recall_at_fpr.csv", "xai_warn_metrics.csv")
+        files = ("zones.csv", "recall_at_fpr.csv")
         return all(has_rows(metrics / f, [name]) for f in files), "rows of the model are missing"
     frozen = layout.frozen_path(d, name)
     if not frozen.exists():

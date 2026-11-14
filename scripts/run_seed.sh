@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run the full pipeline for one seed and all six models.
 #
-# For each model it runs the dev stage, the final stage, the zone analysis and the WARN explanation.
-# After the models it explains a fixed test sample (all models together) and checks calibration.
+# For each model it runs the dev stage, the final stage and the zone analysis.
+# After the models it checks calibration.
 # Stages that are already finished for the current config are skipped. FORCE=1 runs them again.
 # Usage: bash scripts/run_seed.sh [seed] [model ...]
 # Example: bash scripts/run_seed.sh 95
@@ -65,13 +65,10 @@ do
 
   if [ "$REDO" -eq 0 ] && done_stage --stage analysis --model "$m" --seed "$SEED"
   then
-    echo "=== model $m, seed $SEED: zone analysis and WARN explanation already done, skipped ==="
+    echo "=== model $m, seed $SEED: zone analysis already done, skipped ==="
   else
     echo "=== model $m, seed $SEED: zone analysis ==="
     uv run python scripts/analyze_zones.py --model "$m" --seed "$SEED"
-
-    echo "=== model $m, seed $SEED: WARN explanation ==="
-    uv run python scripts/xai_warn.py --model "$m" --seed "$SEED"
     REDO=1
   fi
   RAN_ANY=$((RAN_ANY + REDO))
@@ -79,11 +76,8 @@ done
 
 if [ "$RAN_ANY" -eq 0 ] && done_stage --stage tail --models "${MODELS[@]}" --seed "$SEED"
 then
-  echo "=== seed $SEED: sample explanation and calibration already done, skipped ==="
+  echo "=== seed $SEED: calibration already done, skipped ==="
 else
-  echo "=== seed $SEED: explanation of the fixed test sample ==="
-  uv run python scripts/xai_sample.py --seed "$SEED" --models "${MODELS[@]}"
-
   echo "=== seed $SEED: calibration ==="
   uv run python scripts/calibrate_scores.py --seed "$SEED"
 fi

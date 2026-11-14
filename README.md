@@ -1,6 +1,6 @@
-# cc-fraud-3zones-xai
+# cnp-fraud-3zones
 
-This project detects fraud on the IEEE-CIS dataset with three decision zones called BLOCK, WARN and ALLOW. It also explains the model scores in the WARN zone with TreeSHAP and integrated gradients. Everything runs from the terminal with uv, and there are no notebooks.
+This project detects fraud on the IEEE-CIS dataset with three decision zones called BLOCK, WARN and ALLOW. Everything runs from the terminal with uv, and there are no notebooks.
 
 Run every command from the repository root. Each step needs the output of the step before it.
 
@@ -28,8 +28,7 @@ All inputs and outputs follow one folder structure. The default root is on the l
     models/checkpoints/<model>/last.pt    training checkpoint, used to resume the networks
     preds/     <model>_val.npy and <model>_test.npy
     metrics/   <model>.json, <model>_frozen.json, <model>_test.json, recall_at_fpr.csv, zones.csv,
-               xai_warn_metrics.csv, xai_warn_importance.npz, xai_metrics.csv,
-               xai_attributions.npz, xai_ood_check.csv, calibration_crossfit.csv, platt_*.csv
+               calibration_crossfit.csv, platt_*.csv
     plots/
     logs/      test_access.log
     hpo/       Optuna study databases, <study>_trials.csv and <study>_summary.json
@@ -39,7 +38,7 @@ All inputs and outputs follow one folder structure. The default root is on the l
 
 Two environment variables set the location. `OUT_ROOT` is the base folder and its default is `./fraud_baselines_out`. `RUN_SUFFIX` is added to the results folder name and its default is `cli`. The variable `FRAUD_DATA_ROOT` can point the data to another place. All paths are derived from these variables, so nothing else needs to change when the project runs on another machine.
 
-The files `recall_at_fpr.csv`, `zones.csv` and `xai_warn_metrics.csv` hold the rows of all models. A new run of a model replaces only its own rows. The scripts `analyze_zones.py` and `xai_warn.py` also accept `--out-root` and `--run-suffix`, and `run_baseline.py` accepts the overrides `out_root=...` and `run_suffix=...`.
+The files `recall_at_fpr.csv` and `zones.csv` hold the rows of all models. A new run of a model replaces only its own rows. The script `analyze_zones.py` also accepts `--out-root` and `--run-suffix`, and `run_baseline.py` accepts the overrides `out_root=...` and `run_suffix=...`.
 
 ## Run on another machine (Colab or Kaggle)
 
@@ -143,28 +142,9 @@ uv run python scripts/analyze_zones.py --model <name> --seed 95
 
 The script prints the recall at fixed FPR values of 0.1%, 0.5%, 1% and 5%. It also prints a zone table for each daily budget K. The output files are `recall_at_fpr.csv` and `zones.csv` in `tier1_seed_<seed>/metrics/`.
 
-## Step 6: explanation of the WARN zone
-
-This step needs the same dev and final runs as Step 5. It explains up to 1000 WARN rows at K=300 and a random control sample of the same size from the test set. Tree models use TreeSHAP and neural models use integrated gradients.
-
-```
-uv run python scripts/xai_warn.py --model <name> --seed 95
-```
-
-The script prints these explanation metrics:
-
-- faithfulness gain
-- comprehensiveness
-- sufficiency
-- stability
-- the number of features that carry 80% of the importance
-- the top 10 features
-
-It writes `xai_warn_metrics.csv` and `xai_warn_importance.npz` to `tier1_seed_<seed>/metrics/`.
-
 ## All six models for one seed
 
-The script `scripts/run_seed.sh` runs Steps 3 to 7 for all six models. The seed is the first argument and its default is 95. Models listed after the seed restrict the run to those models.
+The script `scripts/run_seed.sh` runs Steps 3 to 6 for all six models. The seed is the first argument and its default is 95. Models listed after the seed restrict the run to those models.
 
 ```
 bash scripts/run_seed.sh 95
@@ -173,16 +153,13 @@ bash scripts/run_seed.sh 96 lightgbm xgboost
 
 One model took about 4 to 15 minutes on a laptop with an RTX 4050 GPU. The script stops at the first error.
 
-## Step 7: explanation of a fixed test sample and calibration (per seed)
+## Step 6: calibration (per seed)
 
-These two scripts run once per seed after all models are done. `run_seed.sh` calls both scripts.
+This script runs once per seed after all models are done. `run_seed.sh` calls it.
 
 ```
-uv run python scripts/xai_sample.py --seed 95
 uv run python scripts/calibrate_scores.py --seed 95
 ```
-
-`xai_sample.py` explains 1000 test rows, up to 300 fraud rows plus random non-fraud rows. The rows are chosen with `XAI_ROW_SEED`, which does not depend on the training seed, so every seed explains the same rows. It writes `xai_metrics.csv`, `xai_attributions.npz`, `xai_agreement_spearman.csv` and `xai_ood_check.csv` to `metrics/` and the plots to `plots/`. The out-of-distribution check repeats the deletion test with values drawn from the training rows instead of the fixed baseline.
 
 `calibrate_scores.py` reports ECE, Brier score and PR AUC before and after isotonic and Platt scaling with a cross fit over the two halves of validation. It also fits Platt scaling on validation only and applies the recall at fixed FPR rule to the calibrated scores.
 
@@ -199,7 +176,7 @@ bash scripts/run_seed.sh 99
 
 Each command can run in its own session. In the Colab launcher, set `SEEDS` to the one seed of the session.
 
-Each seed has its own folder `tier1_seed_<seed>/`, so the results of different seeds never collide. After all seeds are done, the pooling scripts read the saved scores and explanations. The scripts train nothing and choose every threshold on validation. Output goes to `tier1_multiseed/`. Every script accepts `--seeds`, `--out-root` and `--run-suffix`.
+Each seed has its own folder `tier1_seed_<seed>/`, so the results of different seeds never collide. After all seeds are done, the pooling scripts read the saved scores. The scripts train nothing and choose every threshold on validation. Output goes to `tier1_multiseed/`. Every script accepts `--seeds`, `--out-root` and `--run-suffix`.
 
 | Script | Output |
 |---|---|
@@ -207,14 +184,12 @@ Each seed has its own folder `tier1_seed_<seed>/`, so the results of different s
 | `review_budget_seeds.py` | BLOCK, WARN and ALLOW under each budget K with CI, the workload split, global versus segmented thresholds |
 | `ensemble_vote.py` | soft voting of CatBoost, LightGBM and ResNet+attention |
 | `eval_card_groups.py` | results for known fraud cards, seen cards, new cards and rows without a uid |
-| `xai_seeds.py` | stability of the explanations across seeds, WARN sample against random rows |
 
 ```
 uv run python scripts/aggregate_seeds.py --seeds 95 96 97 98 99
 uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99
 uv run python scripts/ensemble_vote.py --seeds 95 96 97 98 99
 uv run python scripts/eval_card_groups.py --seeds 95 96 97 98 99
-uv run python scripts/xai_seeds.py --seeds 95 96 97 98 99
 ```
 
 The std over seeds measures training noise only. The bootstrap CI measures the uncertainty of the finite test set. The two numbers answer different questions and must not be added. Use `--n-boot 200` for a quick check.

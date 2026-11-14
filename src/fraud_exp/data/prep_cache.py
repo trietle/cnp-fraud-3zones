@@ -13,7 +13,7 @@ Folder <split folder>/prep/<encoding>-<numeric_transform>/
 All three arrays are written once by scripts/prepare_data.py, so every run and every machine
 uses the same preprocessed data. The test array holds features only. The labels and the scores of
 test are still read only after the test gate opens. meta.json keeps the shape and the sha256 of
-each array. Training, HPO and XAI only read the cache and check both. They stop when an array is
+each array. Training and HPO only read the cache and check both. They stop when an array is
 missing, has another shape or another hash, for example a stale file left on Drive. The key
 changes when the dataset id, a preprocessing setting, PREP_VERSION or a library version changes.
 Increase PREP_VERSION by hand when the code of the preprocessor changes.

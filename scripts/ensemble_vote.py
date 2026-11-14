@@ -4,7 +4,7 @@ A small side question: does combining trees and a neural model add signal? Two r
 the mean of the probabilities and the mean of the ranks. A rank is the position of a score in the
 sorted validation scores of the same model, so trees and neural models share one scale.
 The reference is CatBoost. The pairwise CI uses the same day blocks as the other tables, for the
-smallest seed only. Not part of the XAI. Writes to <OUT_ROOT>_<suffix>/tier1_multiseed/.
+smallest seed only. Writes to <OUT_ROOT>_<suffix>/tier1_multiseed/.
 
 Example: uv run python scripts/ensemble_vote.py --seeds 95 96 97 98 99
 """
