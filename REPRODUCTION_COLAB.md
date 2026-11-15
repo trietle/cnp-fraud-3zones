@@ -14,6 +14,7 @@ The two datasets are IEEE-CIS (main) and Sparkov (negative control). The six mod
 | 4. Final seeds | Colab T4 | `scripts/colab_run.sh` |
 | 5. Pooling and three zones analysis | Colab T4 or local machine | `scripts/aggregate_seeds.py` and others |
 | 6. Logging | Colab and local machine | written by the scripts |
+| 7. Manual analysis of the results | local machine | Step 5 commands on a local copy |
 
 ## Step 0: setup
 
@@ -245,3 +246,104 @@ FRAUD_DATASET=sparkov OUT_ROOT=<drive>/sparkov_from_github RUN_SUFFIX=tuned_t4 \
 - `<results>` is `<OUT_ROOT>_<RUN_SUFFIX>`.
 - `colab_run.sh` removes the GitHub token from the saved session log and from the CLI history.
 - Two sessions that write to the same Drive folder at the same time can lose MLflow rows. The result files are not affected.
+
+## Step 7: manual analysis of the results on the local machine
+
+The Colab sessions leave all results on Drive. The analysis below runs by hand on the local machine. It trains nothing and reads only the saved T4 scores. Run it after the last seed of a dataset is done.
+
+### 7.1 Download the results from Drive
+
+1. Open `MyDrive/fraud_baselines_colab/` on drive.google.com in the browser.
+2. Download `fraud_baselines_from_github_tuned_t4/` and `sparkov_from_github_tuned_t4/`.
+3. Unzip both into the repository root. Keep the folder names, because the scripts derive every path from `<OUT_ROOT>_<RUN_SUFFIX>`.
+
+**Notes**
+
+- Drive splits a large folder into several zip files. Unzip all parts into the same folder.
+- The analysis needs `tier1_seed_<seed>/preds/`, `metrics/` and `logs/`, plus `runs_log.csv` and `tier1_multiseed/`. `models/` and `mlruns/` are the largest parts (about 7 GB for IEEE-CIS) and are not needed. They can be skipped to save time and disk space.
+- `.gitignore` does not list `fraud_baselines_from_github_tuned_t4/` and `sparkov_from_github_tuned_t4/` yet. Add the two names, or keep the download outside the repository, so that the results are never committed.
+
+### 7.2 Check that the download is complete
+
+```
+for s in 95 96 97 98 99
+do
+  for m in logreg_embed lightgbm xgboost catboost mlp resnet_attn
+  do
+    uv run python scripts/stage_done.py --stage final --model $m --seed $s \
+      --out-root ./fraud_baselines_from_github --run-suffix tuned_t4 || echo "MISSING ieee-cis $m $s"
+    FRAUD_DATASET=sparkov uv run python scripts/stage_done.py --stage final --model $m --seed $s \
+      --out-root ./sparkov_from_github --run-suffix tuned_t4 || echo "MISSING sparkov $m $s"
+  done
+done
+```
+
+**Notes**
+
+- No `MISSING` line means that every model of every seed has its test scores and test metrics.
+- `runs_log.csv` must have one row per seed with the same dataset id, GPU, Python, torch and CUDA versions.
+- `tier1_seed_<seed>/logs/test_access.log` must have one line per model (6 lines). More lines mean that the test gate was opened again.
+
+### 7.3 Keep a backup of the pooled files of Colab
+
+```
+cp -r fraud_baselines_from_github_tuned_t4/tier1_multiseed fraud_baselines_from_github_tuned_t4/tier1_multiseed_colab
+cp -r sparkov_from_github_tuned_t4/tier1_multiseed sparkov_from_github_tuned_t4/tier1_multiseed_colab
+```
+
+The pooling of 7.4 overwrites `tier1_multiseed/`. The backup keeps the files of the Colab session for the comparison in 7.5. Never change the files in `tier1_seed_<seed>/`.
+
+### 7.4 Run the pooling on the local machine
+
+Run the two loops of Step 5 with `OUT_ROOT=./fraud_baselines_from_github` and `OUT_ROOT=./sparkov_from_github`, and `RUN_SUFFIX=tuned_t4`. Then run the supplementary K grid of Sparkov, which the notebook does not run:
+
+```
+FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 \
+  uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99 --k-grid 4 6 13 39 65 129
+```
+
+**Notes**
+
+- Keep the default `--n-boot 1000`. The bootstrap seed is fixed, so a rerun gives the same numbers.
+- `review_budget_seeds.py --k-grid ...` ends with exit code 1 even when it succeeds, because it stops with `raise SystemExit("<message>")`. Check that `review_budget_extra_k.csv` and `review_budget_recall_ci_extra_k.csv` were written.
+
+### 7.5 Compare with the pooled files of Colab
+
+```
+uv run python - <<'EOF'
+from pathlib import Path
+import numpy as np, pandas as pd
+for root in ["fraud_baselines_from_github_tuned_t4", "sparkov_from_github_tuned_t4"]:
+    for old in sorted(Path(root, "tier1_multiseed_colab").glob("*.csv")):
+        new = Path(root, "tier1_multiseed", old.name)
+        a, b = pd.read_csv(old), pd.read_csv(new)
+        num = a.select_dtypes("number").columns
+        same = a.shape == b.shape and a.drop(columns=num).equals(b.drop(columns=num))
+        diff = np.nanmax(np.abs(a[num].values - b[num].values)) if same and len(num) else None
+        print(root, old.name, "same layout" if same else "LAYOUT DIFFERS", "max diff", diff)
+EOF
+```
+
+A maximum difference of 0 in every file means that the local pooling reproduces the Colab pooling. `None` means that the file has only text columns, for example `seed_bootstrap_table_formatted.csv`. Its text is then compared in full. A file that exists only on one side (for example the `*_extra_k.csv` files) has no partner in the backup and is not listed.
+
+### 7.6 Read the numbers for the report
+
+| Question | File in `tier1_multiseed/` | Columns |
+|---|---|---|
+| PR AUC and recall at fixed FPR, mean ± std over seeds and 95% CI | `seed_bootstrap_table_formatted.csv` | one block for mean ± std, one block for the CI |
+| Is one model better than the reference model? | `pairwise_significance.csv` | `reference`, `diff`, `ci_low`, `ci_high`, `significant` |
+| FPR drift over the four test windows | `rolling_windows.csv`, `rolling_windows_ci.csv` | `fpr_ratio_lo`, `fpr_ratio_hi`, `recall_lo`, `recall_hi` |
+| Three zones under each daily budget K | `review_budget.csv` | `recall_block`, `recall_warn`, `recall_cum`, `recall_policy_a`, `fpr_block`, `precision_warn` |
+| CI of the three zones and the gain over policy A | `review_budget_recall_ci.csv` | `ci_low`, `ci_high`, `diff_vs_a_low`, `diff_vs_a_high` |
+| Workload of the reviewers | `review_workload_split.csv` | `alerts_per_day`, `block_per_day`, `block_false_per_day`, `warn_per_day` |
+| Card groups (IEEE-CIS only) | `by_card_group.csv` | `recall`, `fpr`, CI bounds per group |
+| Other WARN rules | `fixed_warn_threshold.csv`, `segmented_warn.csv`, `one_warn_per_card.csv` | one row per seed, model and K (and `rule`) |
+| Model ranking (IEEE-CIS only) | `rank_agreement.csv`, `model_selection.csv` | `rho` with CI, `by_pr_auc`, `by_recall_at_k`, `diff` with CI |
+| Supplementary K grid (Sparkov) | `review_budget_extra_k.csv`, `review_budget_recall_ci_extra_k.csv` | as `review_budget*.csv` |
+
+**Notes**
+
+- Take every reported number from these files, not from the printed output of a script. Note the file and the column of each number, so that it can be checked later.
+- Report the std over seeds and the bootstrap CI over test days separately. Do not add them.
+- Every threshold is chosen on validation. The test set gives only the reported numbers.
+- A later fix of an analysis script needs only 7.3 to 7.5 again. The T4 scores stay the same.
