@@ -230,5 +230,6 @@ outputs/
 multirun/
 reports/
 
-fraud_baselines_out*/
-sparkov_out_*/
+fraud_baselines_*/
+sparkov_from_*/
+sparkov_out_*/  

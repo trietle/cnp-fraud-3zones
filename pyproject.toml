@@ -27,6 +27,7 @@ package = true
 
 [dependency-groups]
 dev = [
+    "gdown==6.5.1",
     "ruff==0.16.10",
 ]
 
