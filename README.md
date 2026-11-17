@@ -1,55 +1,26 @@
 # cnp-fraud-3zones
 
-This project detects fraud on the IEEE-CIS dataset with three decision zones called BLOCK, WARN and ALLOW. Everything runs from the terminal with uv, and there are no notebooks.
-
-Run every command from the repository root. Each step needs the output of the step before it.
+This project studies card-not-present (CNP) fraud detection with a three-zone decision policy called BLOCK, WARN and ALLOW. The main dataset is IEEE-CIS. The synthetic Sparkov dataset serves as a negative control. Six scoring models are trained with five seeds each. Everything runs from the terminal with uv. The notebooks in `notebooks/` are Colab launchers only and hold no project code.
 
 ## Zone definition
 
 The three zones split the test transactions by fraud score and by daily review capacity.
 
 - **BLOCK** holds transactions with a score at or above a threshold. The threshold is chosen on the validation set at a false positive rate (FPR) of 0.1%. Blocking is automatic and uses no review capacity.
-- **WARN** holds, for each day, the K highest scoring transactions that are not BLOCK. K is the daily review budget and takes values from 30 to 1000.
+- **WARN** holds, for each day, the K highest scoring transactions that are not BLOCK. K is the daily review budget and takes the values 30, 50, 100, 300, 500 and 1000.
 - **ALLOW** holds all other transactions.
 
 Every threshold is chosen on the validation set. The test set is read once, in the final stage.
 
-## Output folders
+## Where to start
 
-All inputs and outputs follow one folder structure. The default root is on the local disk.
+| Goal | Guide |
+|---|---|
+| Run the full pipeline on a local machine or a cloud VM | `REPRODUCTION_LOCAL.md` |
+| Run the full pipeline as it was run for the reported results (Colab T4 and Google Drive) | `REPRODUCTION_COLAB.md` |
+| Reproduce the three zones analysis from the trained results, without training and without a GPU | `REPRODUCTION_FROM_RESULTS.md` |
 
-```
-<OUT_ROOT>/datasets/                      raw data and the split, default ./fraud_baselines_out/datasets/
-<OUT_ROOT>_<RUN_SUFFIX>/                  results folder, default ./fraud_baselines_out_cli/
-  mlflow.db                               MLflow run history
-  mlruns/                                 MLflow artifacts
-  tier1_seed_<seed>/
-    models/    one file per model (lightgbm.txt, xgboost.json, catboost.cbm, and .pt for the networks)
-    models/checkpoints/<model>/last.pt    training checkpoint, used to resume the networks
-    preds/     <model>_val.npy and <model>_test.npy
-    metrics/   <model>.json, <model>_frozen.json, <model>_test.json, recall_at_fpr.csv, zones.csv,
-               calibration_crossfit.csv, platt_*.csv
-    plots/
-    logs/      test_access.log
-    hpo/       Optuna study databases, <study>_trials.csv and <study>_summary.json
-  prep_tier1/<key>/                       preprocessing cache, shared by all seeds
-  tier1_multiseed/                        files that pool several seeds
-```
-
-Two environment variables set the location. `OUT_ROOT` is the base folder and its default is `./fraud_baselines_out`. `RUN_SUFFIX` is added to the results folder name and its default is `cli`. The variable `FRAUD_DATA_ROOT` can point the data to another place. All paths are derived from these variables, so nothing else needs to change when the project runs on another machine.
-
-The files `recall_at_fpr.csv` and `zones.csv` hold the rows of all models. A new run of a model replaces only its own rows. The script `analyze_zones.py` also accepts `--out-root` and `--run-suffix`, and `run_baseline.py` accepts the overrides `out_root=...` and `run_suffix=...`.
-
-## Run on another machine (Colab or Kaggle)
-
-The local run and the Colab or Kaggle run use the same code and the same structure. Only the root folder differs. This section was not tested yet.
-
-1. Clone the repository and run `uv sync`.
-2. Set `OUT_ROOT` to a folder that survives the session, for example a mounted Google Drive folder such as `/content/drive/MyDrive/fraud_baselines/fraud_baselines`. On Kaggle, use a folder in `/kaggle/working`.
-3. Set `RUN_SUFFIX` to a name for this machine, for example `colab_l4`. The results then go to `fraud_baselines_colab_l4/` next to the local `fraud_baselines_cli/`.
-4. Run Steps 1 and 2 once, then `bash scripts/run_seed.sh <seed>`.
-
-To compare two machines, read the same file names in the two results folders, for example `tier1_seed_95/metrics/zones.csv`. The MLflow database is a SQLite file. On a mounted Drive it may be slow or may lock, which has not been checked.
+Each guide lists every command in order. This README gives only the overview.
 
 ## Setup
 
@@ -61,47 +32,47 @@ uv sync --inexact
 uv run ruff check .
 ```
 
-The command `uv sync --inexact` installs the exact versions from `uv.lock` and keeps other packages that are already in the environment. The versions are the same as in the reference experiments, so results stay comparable across machines. The package `torch` makes the download about 2 GB. The command `uv run` uses the same environment as long as the variable is set. The project uses Python 3.13 and has no tests.
+The command `uv sync --inexact` installs the exact versions from `uv.lock` and keeps other packages that are already in the environment. The project has no unit tests. `scripts/smoke_test.sh` runs the pooling scripts on finished results as a quick check.
 
-## Step 1: download the data
+## Pipeline in short
 
-A Kaggle token at `~/.kaggle/access_token` or `~/.kaggle/kaggle.json` is required. The competition rules must be accepted on kaggle.com.
+1. Download the raw data: `scripts/download_ieee_cis.py`, `scripts/download_sparkov.py` and `scripts/convert_sparkov.py`. A Kaggle token is required.
+2. Build the chronological 80/10/10 split and the preprocessing cache: `scripts/prepare_data.py`. Set `FRAUD_DATASET=sparkov` for Sparkov.
+3. Tune the hyperparameters (optional): `scripts/run_hpo.py`. The configs in `configs/model/` and `configs/tuned/sparkov/` already hold the tuned values.
+4. Train and evaluate one seed: `scripts/run_seed.sh <seed>`. For each model it runs the dev stage, the final stage on the test set and the zone analysis, then the calibration check. Finished stages are skipped. `scripts/run_local.sh` runs all seeds and both datasets in a row.
+5. Pool the seeds: `scripts/aggregate_seeds.py`, `scripts/review_budget_seeds.py` and the other analysis scripts listed below.
 
-```
-uv run python scripts/download_ieee_cis.py
-```
+The IEEE-CIS split has 472,432 train rows, 59,054 validation rows and 59,054 test rows. The test set covers 22 days.
 
-The script writes the raw files to `<OUT_ROOT>/datasets/ieee-cis/`. The largest file is `train_transaction.csv` with 683 MB. The folder is ignored by git.
-
-## Step 2: prepare the data
-
-This step builds a chronological split of 80% train, 10% validation and 10% test.
+## Folder layout
 
 ```
-uv run python scripts/prepare_data.py
-uv run python scripts/prepare_data.py --force
+<project root>/datasets/                  raw data and splits (FRAUD_DATA_ROOT overrides it)
+    <dataset>/                            raw files (ieee-cis, sparkov)
+    <dataset>/processed/                  train, val and test parquet files and fingerprint.json
+    <dataset>/processed/prep/             preprocessing cache, built by prepare_data.py
+<OUT_ROOT>_<RUN_SUFFIX>/                  results folder
+    mlflow.db                             MLflow run history
+    mlruns/                               MLflow artifacts
+    tier1_seed_<seed>/models/             one file per model, checkpoints/<model>/last.pt for the networks
+    tier1_seed_<seed>/preds/              <model>_val.npy and <model>_test.npy
+    tier1_seed_<seed>/metrics/            <model>.json, <model>_frozen.json, <model>_test.json and the analysis files
+    tier1_seed_<seed>/plots/
+    tier1_seed_<seed>/logs/               test_access.log
+    tier1_seed_<seed>/hpo/                Optuna study databases and summaries
+    tier1_multiseed/                      files that pool several seeds
 ```
 
-The first command creates the split. The second command overwrites an existing split. Without `--force` the script refuses to overwrite.
+| Variable | Meaning | Default |
+|---|---|---|
+| `OUT_ROOT` | base of the results folder | `./fraud_baselines_out` |
+| `RUN_SUFFIX` | name of the run, added to the folder name | `cli` |
+| `FRAUD_DATA_ROOT` | data folder | `<project root>/datasets` |
+| `FRAUD_DATASET` | dataset, `ieee-cis` or `sparkov` | `ieee-cis` |
 
-The output goes to `<OUT_ROOT>/datasets/processed/temporal_80_10_10/`. It holds `train.csv`, `val.csv`, `test.csv` and `fingerprint.json`. The split has 472,432 train rows, 59,054 validation rows and 59,054 test rows. The test set covers 22 days.
+All paths are derived from these variables, so a run moves to another machine without code changes.
 
-## Step 2b: tune the hyperparameters (optional)
-
-The configs in `configs/model/` already hold the tuned values, so this step is only needed to repeat or extend the search. The header of each model config names the Optuna study that produced its values. The package `optuna==5.0.0` is part of `uv.lock`, so `uv sync --inexact` installs it.
-
-```
-uv run python scripts/run_hpo.py model=<name> seed=95 experiment=zones
-uv run python scripts/run_hpo.py model=lightgbm seed=95 hpo.n_trials=10
-```
-
-The search spaces are in `configs/hpo/<name>.yaml`. The sampler is TPE with seed 95 and the pruner is a median pruner. The budget is 50 trials in total, and the objective is the PR AUC on validation. The test set is never read. A repeated command resumes the study and runs only the missing trials. The study database, the trial table and the summary go to `tier1_seed_<seed>/hpo/`. At the end, the script prints the overrides that reproduce the best trial in the dev stage. To keep the result, copy the values into `configs/model/<name>.yaml`.
-
-CatBoost on the GPU cannot be pruned, so each trial runs to its early stopping point.
-
-## Step 3: train a model (dev stage)
-
-The project has six models. Each model uses hyperparameters tuned with Optuna on the validation set. The config of a model is `configs/model/<name>.yaml`.
+## Models
 
 | Model | Type |
 |---|---|
@@ -110,115 +81,48 @@ The project has six models. Each model uses hyperparameters tuned with Optuna on
 | `mlp` | Multilayer perceptron with embeddings and periodic linear ReLU (PLR) numeric embeddings |
 | `resnet_attn` | Residual blocks with token attention, embeddings and PLR |
 
-```
-uv run python scripts/run_baseline.py model=<name> seed=95 experiment=zones
-```
+## Repository map
 
-The dev stage never reads the test set. It fits the model on train, applies early stopping on validation and selects a max-F1 threshold on validation. It then freezes the threshold. The script prints the validation metrics and the MLflow run id. It writes the model file to `models/`, the validation scores to `preds/`, and the validation metrics and the frozen threshold to `metrics/`, all inside `tier1_seed_<seed>/`.
-
-Some notes on this command:
-
-- The value `experiment=zones` only names the MLflow experiment. It does not change the training.
-- The preprocessing is fitted on train once and cached in `prep_tier1/`, so all seeds and all runs of a model share it. The quantile step uses the fixed seed `prep_seed=95`, so the training seed does not change the features. The cache key holds the dataset id, the preprocessing settings and the library versions, so a change of any of these builds a new entry. Use `prep_cache=false` to switch the cache off and `force_preprocess=true` to rebuild the entry. The test array is written to the cache only in the final stage.
-- Overrides use Hydra syntax, for example `threshold.strategy=max_mcc`.
-- CatBoost uses the GPU by default, and GPU runs are not bit identical. For exact reproducibility add `model.params.task_type=CPU`.
-- To browse the runs, start `uv run mlflow ui --backend-store-uri sqlite:///fraud_baselines_out_cli/mlflow.db`.
-
-## Step 4: final evaluation on the test set
-
-Run this once per model after its dev run. It loads the frozen model and threshold, scores the test set and writes the access to `logs/test_access.log`. It saves the test scores to `preds/` and the test metrics to `metrics/<model>_test.json`.
-
-```
-uv run python scripts/run_baseline.py model=<name> seed=95 experiment=zones stage=final final_eval=true
-```
-
-## Step 5: zone analysis
-
-This step needs the dev run and the final run of the same model and seed.
-
-```
-uv run python scripts/analyze_zones.py --model <name> --seed 95
-```
-
-The script prints the recall at fixed FPR values of 0.1%, 0.5%, 1% and 5%. It also prints a zone table for each daily budget K. The output files are `recall_at_fpr.csv` and `zones.csv` in `tier1_seed_<seed>/metrics/`.
-
-## All six models for one seed
-
-The script `scripts/run_seed.sh` runs Steps 3 to 6 for all six models. The seed is the first argument and its default is 95. Models listed after the seed restrict the run to those models.
-
-```
-bash scripts/run_seed.sh 95
-bash scripts/run_seed.sh 96 lightgbm xgboost
-```
-
-One model took about 4 to 15 minutes on a laptop with an RTX 4050 GPU. The script stops at the first error.
-
-## Step 6: calibration (per seed)
-
-This script runs once per seed after all models are done. `run_seed.sh` calls it.
-
-```
-uv run python scripts/calibrate_scores.py --seed 95
-```
-
-`calibrate_scores.py` reports ECE, Brier score and PR AUC before and after isotonic and Platt scaling with a cross fit over the two halves of validation. It also fits Platt scaling on validation only and applies the recall at fixed FPR rule to the calibrated scores.
-
-## Multiple seeds
-
-A single seed gives one number per model. Several training seeds show how much of a difference is noise. We use the seeds 95, 96, 97, 98 and 99. Run one seed at a time with the script above. Stages that are already finished for the current config are skipped (checked by `scripts/stage_done.py`), so after a disconnect the same command continues at the first unfinished stage, and a seed that is complete is not trained again. `FORCE=1 bash scripts/run_seed.sh <seed>` runs every stage again. All seeds must use the same `RUN_SUFFIX` and the same GPU type, because the pooling scripts read one results folder.
-
-```
-bash scripts/run_seed.sh 96
-bash scripts/run_seed.sh 97
-bash scripts/run_seed.sh 98
-bash scripts/run_seed.sh 99
-```
-
-Each command can run in its own session. In the Colab launcher, set `SEEDS` to the one seed of the session.
-
-Each seed has its own folder `tier1_seed_<seed>/`, so the results of different seeds never collide. After all seeds are done, the pooling scripts read the saved scores. The scripts train nothing and choose every threshold on validation. Output goes to `tier1_multiseed/`. Every script accepts `--seeds`, `--out-root` and `--run-suffix`.
-
-| Script | Output |
+| Path | Content |
 |---|---|
-| `aggregate_seeds.py` | mean and std over seeds, bootstrap 95% CI over test days, pairwise tests against the best model, sliding windows on the test set |
-| `review_budget_seeds.py` | BLOCK, WARN and ALLOW under each budget K with CI, the workload split, global versus segmented thresholds |
-| `ensemble_vote.py` | soft voting of CatBoost, LightGBM and ResNet+attention |
-| `eval_card_groups.py` | results for known fraud cards, seen cards, new cards and rows without a uid |
+| `src/fraud_exp/data/` | loading, temporal split, preprocessing and its cache |
+| `src/fraud_exp/models/` | the six models, with the networks in `neural/` |
+| `src/fraud_exp/training/` | torch trainer, callbacks and checkpoints |
+| `src/fraud_exp/experiments/` | config, test gate, folder layout, HPO and MLflow tracking |
+| `src/fraud_exp/evaluation/` | metrics, thresholds, calibration, review budget, card groups and statistics |
+| `src/fraud_exp/zones.py` | zone rule, FPR targets and the K grid |
+| `configs/` | Hydra configs: `data/`, `model/`, `hpo/` and `tuned/sparkov/` |
+| `scripts/` | command line entry points (see below) |
+| `notebooks/` | Colab launchers for the HPO and the final runs on both datasets |
 
-```
-uv run python scripts/aggregate_seeds.py --seeds 95 96 97 98 99
-uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99
-uv run python scripts/ensemble_vote.py --seeds 95 96 97 98 99
-uv run python scripts/eval_card_groups.py --seeds 95 96 97 98 99
-```
+Scripts by role:
 
-The std over seeds measures training noise only. The bootstrap CI measures the uncertainty of the finite test set. The two numbers answer different questions and must not be added. Use `--n-boot 200` for a quick check.
+| Role | Scripts |
+|---|---|
+| Data | `download_ieee_cis.py`, `download_sparkov.py`, `convert_sparkov.py`, `prepare_data.py`, `check_cache.py`, `download_results.py` |
+| Training | `run_baseline.py`, `run_hpo.py`, `run_seed.sh`, `run_local.sh`, `stage_done.py`, `colab_run.sh`, `colab_hpo.sh` |
+| Per seed analysis | `analyze_zones.py`, `calibrate_scores.py` |
+| Pooled analysis | `aggregate_seeds.py`, `review_budget_seeds.py`, `ensemble_vote.py`, `eval_card_groups.py`, `fixed_warn_threshold.py`, `segmented_warn.py`, `one_warn_per_card.py`, `card_precision.py`, `rank_agreement.py`, `model_selection.py`, `smoke_test.sh` |
 
-## Results so far (seed 95, test set)
+## Results (IEEE-CIS test set, five seeds)
 
-These are single-seed results. Run the pooling scripts of the section above for means, standard deviations and confidence intervals.
+The values are the mean ± std over the seeds 95 to 99 of the Colab T4 run. `scripts/download_results.py` downloads this run to `fraud_baselines_from_github_tuned_t4/`. The 95% confidence interval comes from a day-block bootstrap over the test days. The std measures training noise and the CI measures the uncertainty of the finite test set. The two must not be added.
 
-| Model | PR AUC | Recall at FPR 0.1% | Recall at FPR 1% | Recall of BLOCK and WARN at K=300 |
+| Model | PR AUC | 95% CI | Recall at FPR 1% | 95% CI |
 |---|---|---|---|---|
-| catboost | 0.587 | 0.299 | 0.525 | 0.744 |
-| lightgbm | 0.578 | 0.277 | 0.508 | 0.756 |
-| xgboost | 0.567 | 0.282 | 0.537 | 0.736 |
-| mlp | 0.510 | 0.264 | 0.450 | 0.668 |
-| resnet_attn | 0.494 | 0.217 | 0.441 | 0.667 |
-| logreg_embed | 0.422 | 0.138 | 0.346 | 0.647 |
+| `logreg_embed` | 0.429 ± 0.008 | [0.389, 0.471] | 0.359 ± 0.013 | [0.329, 0.389] |
+| `lightgbm` | 0.595 ± 0.004 | [0.551, 0.632] | 0.523 ± 0.006 | [0.486, 0.556] |
+| `xgboost` | 0.607 ± 0.005 | [0.566, 0.640] | 0.541 ± 0.008 | [0.509, 0.570] |
+| `catboost` | 0.592 ± 0.005 | [0.544, 0.634] | 0.525 ± 0.005 | [0.486, 0.563] |
+| `mlp` | 0.511 ± 0.021 | [0.461, 0.557] | 0.458 ± 0.020 | [0.420, 0.497] |
+| `resnet_attn` | 0.492 ± 0.014 | [0.443, 0.534] | 0.441 ± 0.022 | [0.401, 0.480] |
+
+`scripts/aggregate_seeds.py` writes these values to `tier1_multiseed/seed_bootstrap_table_formatted.csv`. That file also holds the recall at FPR 0.1%, 0.5% and 5%.
 
 ## Notes
 
 - The frozen threshold stores the hash of the config. The final stage stops if the config changed after the dev stage. In that case, run the dev stage again.
 - A model has one file per seed folder. To keep two variants of one model, use a different `RUN_SUFFIX` for each variant.
-- A plain sklearn logistic regression with standardized features was tested and removed. Its test PR AUC was 0.158, and its realized FPR was 2.4% at a target of 0.1%. Extreme values in the V columns raised its scores on the test set. The model `logreg_embed` with quantile numerics fixes this problem and reaches a test PR AUC of 0.422.
-- ResNet+attention prints a warning about a non-deterministic attention algorithm. The warning is expected, but it can add variation between runs.
-- CatBoost prints a message that PR AUC is not implemented on the GPU. The message is harmless, because the metric runs on the CPU.
+- CatBoost uses the GPU by default, and GPU runs are not bit identical. For exact reproducibility add `model.params.task_type=CPU`.
 - The package `kaggle` needs `six`, which is listed as a dependency.
-- The expected calibration error (ECE) of the neural models is high. It is 0.19 for `logreg_embed`, 0.12 for `mlp` and 0.05 for `resnet_attn`. The scores of these models are therefore not probabilities. The zones use score ranks, so the ECE has no effect on the zones.
-
-## Planned work
-
-This part is not implemented yet:
-
-- exploratory data analysis plots
+- The expected calibration error (ECE) on validation, averaged over the five seeds, is 0.265 for `logreg_embed`, 0.070 for `mlp` and 0.033 for `resnet_attn`. The trees stay at or below 0.010. The scores of the neural models are therefore not probabilities. The zones use score ranks, so the ECE has no effect on the zones.
