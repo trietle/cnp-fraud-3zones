@@ -1,0 +1,433 @@
+"""Summarize the pooled results of one dataset, and optionally a second one, into one table.
+
+Reads <results>/tier1_multiseed/*.csv (written by the pooling scripts), the per-seed metrics of
+tier1_seed_*/ and the split fingerprint and parquet files of the data. Writes one CSV with one row
+per number: key, value, fmt (the display format) and source (the file the number comes from).
+Mean and std are over seeds (training noise). Lo and Hi are the seed means of the 95% day-block
+bootstrap CI bounds (test-set noise). Keys hold letters only, digits are spelled out
+(gainVsACatBoostKonehundredMean). With --sparkov the keys of the second dataset start with sparkov.
+
+Output: <results>/tier1_multiseed/results_summary.csv (or --out).
+
+Example:
+    uv run python scripts/summarize_results.py --results fraud_baselines_from_github_tuned_t4 \\
+        --sparkov sparkov_from_github_tuned_t4 --data-root datasets
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from fraud_exp.evaluation.card_groups import EXPECTED, GROUPS, assign_card_status
+
+REPO = Path(__file__).resolve().parents[1]
+MODELS = {"logreg_embed": "LogReg", "lightgbm": "LightGBM", "xgboost": "XGBoost",
+          "catboost": "CatBoost", "mlp": "MLP", "resnet_attn": "ResNet"}
+KWORD = {30: "Kthirty", 50: "Kfifty", 100: "Konehundred", 300: "Kthreehundred",
+         500: "Kfivehundred", 1000: "Konethousand"}
+FPRWORD = {0.001: "Fprpointone", 0.005: "Fprpointfive", 0.01: "Fprone", 0.05: "Fprfive"}
+FPRMETRIC = {0.001: "recall@0.1%", 0.005: "recall@0.5%", 0.01: "recall@1.0%",
+             0.05: "recall@5.0%"}
+WWORD = {"W1": "Wone", "W2": "Wtwo", "W3": "Wthree", "W4": "Wfour"}
+GWORD = {"Known fraud card": "Known", "Seen, no fraud": "Seen", "New card": "New",
+         "No uid": "Nouid"}
+# supplementary K grid of Sparkov: the main grid times the ratio of the validation frauds per day
+KWORD_EXTRA = {4: "Kfour", 6: "Ksix", 13: "Kthirteen", 39: "Kthirtynine", 65: "Ksixtyfive",
+               129: "Konehundredtwentynine"}
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--results", default="fraud_baselines_from_github_tuned_t4",
+                help="results folder <OUT_ROOT>_<RUN_SUFFIX> that holds tier1_multiseed/")
+ap.add_argument("--sparkov", default=None,
+                help="results folder of Sparkov. Adds the sparkov keys")
+ap.add_argument("--data-root", default=None,
+                help="folder that holds <dataset>/processed/ (default: <repo>/datasets)")
+ap.add_argument("--out", default=None, help="output CSV (default: <results>/tier1_multiseed/)")
+a = ap.parse_args()
+DATA = Path(a.data_root) if a.data_root else REPO / "datasets"
+R = Path(a.results) / "tier1_multiseed"
+OUT = Path(a.out) if a.out else R / "results_summary.csv"
+
+NUM: dict[str, dict] = {}
+
+
+def put(name: str, value: float, source: str, fmt: str = "{:.3f}") -> None:
+    assert name.isalpha(), f"key must hold letters only: {name}"
+    assert name not in NUM, f"duplicate key: {name}"
+    NUM[name] = {"value": float(value), "fmt": fmt, "source": source}
+
+
+def put_stats(prefix: str, g: pd.DataFrame, col: str, source: str, fmt: str = "{:.3f}",
+              lo: str | None = None, hi: str | None = None) -> None:
+    """Mean and std over seeds of `col`. Lo and Hi are the seed means of the CI bounds."""
+    put(prefix + "Mean", g[col].mean(), source, fmt)
+    put(prefix + "Std", g[col].std(ddof=1), source, fmt)
+    if lo is not None:
+        put(prefix + "Lo", g[lo].mean(), source, fmt)
+        put(prefix + "Hi", g[hi].mean(), source, fmt)
+
+# --- overall test metrics: PR AUC and recall at target FPR
+src = "bootstrap_per_seed.csv"
+bp = pd.read_csv(R / src)
+seeds = sorted(bp.seed.unique())
+put("nSeeds", len(seeds), src, "{:.0f}")
+put("nBoot", bp.n_boot.min(), src, "{:,.0f}")
+
+# --- data: split sizes, fraud rates and time spans from the fingerprint of the split.
+# The runs must have used this split: dataset_id in runs_log.csv equals the fingerprint id.
+src = "datasets/ieee-cis/processed/fingerprint.json"
+fp = json.loads((DATA / src.removeprefix("datasets/")).read_text())
+ids = set(pd.read_csv(Path(a.results) / "runs_log.csv").dataset_id.astype(str))
+assert ids == {fp["id"]}, f"runs used dataset_id {ids}, the fingerprint is {fp['id']}"
+for split, w in {"train": "Train", "val": "Val", "test": "Test"}.items():
+    s = fp["splits"][split]
+    put(f"dataRows{w}", s["rows"], src, "{:,.0f}")
+    put(f"dataFraudPct{w}", 100 * s["fraud_rate"], src, "{:.2f}")
+    put(f"dataDays{w}", (s["t_max"] - s["t_min"]) / 86400, src, "{:.1f}")
+put("dataRowsTotal", sum(s["rows"] for s in fp["splits"].values()), src, "{:,.0f}")
+# per day of the test span: transactions, frauds, and the false declines that FPR 0.1% allows
+te = fp["splits"]["test"]
+te_days = (te["t_max"] - te["t_min"]) / 86400
+te_fraud = round(te["rows"] * te["fraud_rate"])
+put("testRowsPerDay", te["rows"] / te_days, src, "{:,.0f}")
+put("testFraudPerDay", te_fraud / te_days, src, "{:.0f}")
+put("targetFalseBlockPerDay", 0.001 * (te["rows"] - te_fraud) / te_days, src, "{:.1f}")
+put("newFraudPerDay", EXPECTED["new uid"][1] / te_days, src + " + card_groups.EXPECTED", "{:.0f}")
+put("nWindowSpanDays",(fp["splits"]["test"]["t_max"] - fp["splits"]["test"]["t_min"])
+    / 86400 / 4, src, "{:.1f}")
+# Overall test metrics come from bootstrap_per_seed.csv (bp), not from the fingerprint above.
+src = "bootstrap_per_seed.csv"
+for m, w in MODELS.items():
+    put_stats(f"prauc{w}", bp[(bp.model == m) & (bp.metric == "pr_auc")], "estimate", src,
+              lo="ci_low", hi="ci_high")
+    for t, fw in FPRWORD.items():
+        put_stats(f"recall{fw}{w}", bp[(bp.model == m) & (bp.metric == FPRMETRIC[t])],
+                  "estimate", src, lo="ci_low", hi="ci_high")
+
+# --- realised FPR / target and recall per test window
+src = "rolling_windows.csv + rolling_windows_ci.csv"
+rw = pd.read_csv(R / "rolling_windows.csv").merge(
+    pd.read_csv(R / "rolling_windows_ci.csv"), on=["seed", "model", "target_fpr", "window"])
+for m, w in MODELS.items():
+    for t, fw in FPRWORD.items():
+        for win, ww in WWORD.items():
+            g = rw[(rw.model == m) & (rw.target_fpr == t) & (rw.window == win)]
+            put_stats(f"fprRatio{w}{fw}{ww}", g, "fpr_ratio", src, "{:.2f}",
+                      lo="fpr_ratio_lo", hi="fpr_ratio_hi")
+            put_stats(f"recallWin{w}{fw}{ww}", g, "recall", src, lo="recall_lo", hi="recall_hi")
+# realised FPR / target on the whole test set, and Platt scaling before the same threshold rule.
+# One file per seed. Platt is monotone, so the largest change in FPR and recall should be 0.
+src = "tier1_seed_*/metrics/platt_fpr_comparison.csv"
+pf = pd.concat([pd.read_csv(Path(a.results) / f"tier1_seed_{sd}/metrics/platt_fpr_comparison.csv")
+                .assign(seed=sd) for sd in seeds])
+for m, w in MODELS.items():
+    for t, fw in FPRWORD.items():
+        put_stats(f"fprRatioAll{w}{fw}", pf[(pf.model == m) & (pf.target_fpr == t)],
+                  "x_target_raw", src, "{:.2f}")
+put("plattRows", len(pf), src, "{:.0f}")
+put("plattMaxDiff", max((pf.fpr_raw - pf.fpr_platt).abs().max(),
+                        (pf.recall_raw - pf.recall_platt).abs().max()), src)
+
+# day blocks that each window touches (a window does not start at a day boundary)
+put("nWindowBlocksMin", rw.n_days.min(), src, "{:.0f}")
+put("nWindowBlocksMax", rw.n_days.max(), src, "{:.0f}")
+
+# --- three zones against policies A and B at the same K
+src = "review_budget.csv + review_budget_recall_ci.csv"
+rb = pd.read_csv(R / "review_budget.csv")
+rb["gain"] = rb.recall_cum - rb.recall_policy_a
+rci = pd.read_csv(R / "review_budget_recall_ci.csv")
+for m, w in MODELS.items():
+    b = rb[rb.model == m]
+    put_stats(f"recallPolicyB{w}", b[b.k == b.k.min()], "recall_policy_b", src)
+    put_stats(f"blockPerDay{w}", b[b.k == b.k.min()], "block_per_day", src, "{:.1f}")
+    put_stats(f"blockFalsePerDay{w}", b[b.k == b.k.min()], "block_false_per_day", src, "{:.1f}")
+    for k, kw in KWORD.items():
+        g = b[b.k == k]
+        c = rci[(rci.model == m) & (rci.k == k)].iloc[0]
+        put_stats(f"recallThreeZone{w}{kw}", g, "recall_cum", src)
+        put(f"recallThreeZone{w}{kw}Lo", c.ci_low, src)
+        put(f"recallThreeZone{w}{kw}Hi", c.ci_high, src)
+        put_stats(f"recallPolicyA{w}{kw}", g, "recall_policy_a", src)
+        put_stats(f"gainVsA{w}{kw}", g, "gain", src)
+        put(f"gainVsA{w}{kw}Lo", c.diff_vs_a_low, src)
+        put(f"gainVsA{w}{kw}Hi", c.diff_vs_a_high, src)
+
+# same total alerts: recall equals policy A, the expert reviews K instead of K + BLOCK rows
+src = "review_workload_split.csv"
+ws = pd.read_csv(R / src)
+put("recallGapEqualTotalMax", (ws.recall_cum - ws.recall_policy_a_equal_total).abs().max(), src)
+ws["saved_pct"] = 100 * ws.block_per_day / ws.alerts_per_day
+for m, w in MODELS.items():
+    for k, kw in KWORD.items():
+        put_stats(f"workSavedPct{w}{kw}", ws[(ws.model == m) & (ws.k == k)], "saved_pct", src,
+                  "{:.1f}")
+
+# daily automatic declines |B_d| over the full test days (scripts/block_per_day.py). Each number is
+# the mean over seeds of a statistic over days. SdDays is the std over days, not over seeds.
+src = "block_per_day_summary.csv"
+bd = pd.read_csv(R / src)
+assert bd.n_days.nunique() == 1, "every seed and model must use the same full test days"
+put("nFullDaysTest", bd.n_days.iloc[0], src, "{:.0f}")
+BD_STATS = {"mean": "Mean", "std": "SdDays", "q90": "Qninety", "max": "Max"}
+for m, w in MODELS.items():
+    for cnt, word in (("block", "blockDay"), ("block_false", "blockFalseDay")):
+        g = bd[(bd.model == m) & (bd["count"] == cnt)]
+        assert len(g) == len(seeds), f"{src}: {m} {cnt} must have one row per seed"
+        for st, sw in BD_STATS.items():
+            put(f"{word}{w}{sw}", g[st].mean(), src, "{:.1f}")
+    g = bd[(bd.model == m) & (bd["count"] == "block")]
+    put(f"blockDay{w}MaxToMean", (g["max"] / g["mean"]).mean(), src, "{:.1f}")
+    g = bd[(bd.model == m) & (bd["count"] == "block_per_1k")]
+    put(f"blockDayPerThousand{w}Mean", g["mean"].mean(), src, "{:.1f}")
+
+# --- card groups at target FPR 1%
+src = "by_card_group.csv"
+cg = pd.read_csv(R / src)
+for gname, gw in GWORD.items():
+    n_rows, n_fraud = EXPECTED[GROUPS[gname][0]]
+    put(f"groupRows{gw}", n_rows, "card_groups.EXPECTED", "{:,.0f}")
+    put(f"groupFraud{gw}", n_fraud, "card_groups.EXPECTED", "{:,.0f}")
+    for m, w in MODELS.items():
+        g = cg[(cg.model == m) & (cg.group == gname)]
+        put_stats(f"groupRecall{w}{gw}", g[g.target_fpr == 0.01], "recall", src,
+                  lo="recall_lo", hi="recall_hi")
+        put_stats(f"groupPrauc{w}{gw}", g[g.target_fpr.isna()], "pr_auc", src)
+
+# --- descriptive: rank agreement and model selection
+src = "rank_agreement.csv"
+ra = pd.read_csv(R / src)
+for _, r in ra.iterrows():
+    kw = KWORD[int(r.k)]
+    put(f"rho{kw}", r.rho, src, "{:.2f}")
+    put(f"rho{kw}Lo", r.ci_low, src, "{:.2f}")
+    put(f"rho{kw}Hi", r.ci_high, src, "{:.2f}")
+    put(f"rhoSeed{kw}Mean", r.rho_seed_mean, src, "{:.2f}")
+    put(f"rhoSeed{kw}Std", r.rho_seed_std, src, "{:.2f}")
+src = "rank_agreement_models.csv"
+rm = pd.read_csv(R / src)
+for m, w in MODELS.items():
+    for k, kw in KWORD.items():
+        put_stats(f"recallNew{w}{kw}", rm[rm.model == m], f"recall_new_k{k}", src)
+src = "model_selection.csv"
+sel = pd.read_csv(R / src)
+for k, kw in KWORD.items():
+    put_stats(f"selectionDiff{kw}", sel[sel.k == k], "diff", src)
+# seeds (over all K) in which validation PR AUC picks each model
+for m, w in MODELS.items():
+    put(f"selectionPraucSeeds{w}", sel[sel.k == sel.k.min()].by_pr_auc.eq(m).sum(), src, "{:.0f}")
+
+# --- PR AUC of every model against the best one (paired day bootstrap, per seed)
+src = "pairwise_significance.csv"
+pw = pd.read_csv(R / src)
+pw = pw[pw.metric == "pr_auc"]
+assert pw.reference.nunique() == 1
+put(f"pairReference{MODELS[pw.reference.iloc[0]]}", 1, src, "{:.0f}")
+for _, r in pw.iterrows():
+    w = MODELS[r.model]
+    put(f"prDiff{w}", r["diff"], src)
+    put(f"prDiff{w}Lo", r.ci_low, src)
+    put(f"prDiff{w}Hi", r.ci_high, src)
+    put(f"prDiffSeedsExcl{w}", r.n_excl_zero, src, "{:.0f}")
+
+# --- variants and other measures: recall by amount, a fixed WARN threshold, one WARN per card,
+# card precision at K
+src = "review_budget.csv"
+for m, w in MODELS.items():
+    for k, kw in KWORD.items():
+        put_stats(f"recallAmount{w}{kw}", rb[(rb.model == m) & (rb.k == k)], "recall_amount", src)
+src = "fixed_warn_threshold.csv"
+fw = pd.read_csv(R / src)
+fw["days_over_pct"] = 100 * fw.days_over_k
+for m, w in MODELS.items():
+    for k, kw in KWORD.items():
+        g = fw[(fw.model == m) & (fw.k == k)]
+        put_stats(f"fixedRatio{w}{kw}", g, "ratio_mean", src, "{:.2f}")
+        put_stats(f"fixedRatioMax{w}{kw}", g, "ratio_max", src, "{:.2f}")
+        put_stats(f"fixedDaysOverPct{w}{kw}", g, "days_over_pct", src, "{:.0f}")
+        put_stats(f"fixedExcess{w}{kw}", g, "excess_per_day", src, "{:.1f}")
+        put_stats(f"fixedRecallWarn{w}{kw}", g, "recall_warn_fixed", src)
+        put_stats(f"topkRecallWarn{w}{kw}", g, "recall_warn_topk", src)
+fm = fw.groupby(["model", "k"]).days_over_pct.mean()
+put("fixedDaysOverPctMin", fm.min(), src, "{:.0f}")
+put("fixedDaysOverPctMax", fm.max(), src, "{:.0f}")
+src = "one_warn_per_card.csv"
+oc = pd.read_csv(R / src)
+oc["other_pct"] = 100 * oc.share_card_has_other_warn
+RULE = {"top K per day": "Topk", "one WARN per card and day": "Onecard"}
+for m, w in MODELS.items():
+    for k, kw in KWORD.items():
+        for rule, rw_ in RULE.items():
+            g = oc[(oc.model == m) & (oc.k == k) & (oc.rule == rule)]
+            put_stats(f"recall{rw_}{w}{kw}", g, "recall", src)
+            put_stats(f"recallCardDay{rw_}{w}{kw}", g, "recall_card_day", src)
+        put_stats(f"otherWarnPct{w}{kw}", oc[(oc.model == m) & (oc.k == k)
+                                             & (oc.rule == "top K per day")], "other_pct", src,
+                  "{:.0f}")
+om = oc[oc.rule == "top K per day"].groupby(["model", "k"]).other_pct.mean()
+put("otherWarnPctMin", om.min(), src, "{:.0f}")
+put("otherWarnPctMax", om.max(), src, "{:.0f}")
+src = "card_precision.csv"
+cp = pd.read_csv(R / src)
+put("cpDays", cp.n_days_used.min(), src, "{:.0f}")
+for m, w in MODELS.items():
+    for k, kw in KWORD.items():
+        r = cp[(cp.model == m) & (cp.k == k)].iloc[0]
+        for lab in ("cp", "ncp"):
+            put(f"{lab}{w}{kw}Mean", r[f"{lab}_mean"], src)
+            put(f"{lab}{w}{kw}Std", r[f"{lab}_std"], src)
+            put(f"{lab}{w}{kw}Lo", r[f"{lab}_ci_low"], src)
+            put(f"{lab}{w}{kw}Hi", r[f"{lab}_ci_high"], src)
+
+# --- Sparkov, the second dataset: overall numbers only, every key starts with sparkov
+if a.sparkov:
+    S = Path(a.sparkov) / "tier1_multiseed"
+
+    def sp(name: str) -> str:
+        return "sparkov" + name[0].upper() + name[1:]
+
+    def val_fraud_per_day(dataset: str) -> float:
+        """Mean number of frauds per calendar day of the validation split."""
+        v = pd.read_parquet(DATA / f"{dataset}/processed/val.parquet",
+                            columns=["TransactionDT", "isFraud"])
+        return float(v.groupby(v.TransactionDT // 86400).isFraud.sum().mean())
+
+    src = "sparkov: bootstrap_per_seed.csv"
+    sbp = pd.read_csv(S / "bootstrap_per_seed.csv")
+    assert sorted(sbp.seed.unique()) == seeds, "Sparkov and IEEE-CIS must use the same seeds"
+    for m, w in MODELS.items():
+        put_stats(sp(f"prauc{w}"), sbp[(sbp.model == m) & (sbp.metric == "pr_auc")], "estimate",
+                  src, lo="ci_low", hi="ci_high")
+        for t, fpw in FPRWORD.items():
+            put_stats(sp(f"recall{fpw}{w}"), sbp[(sbp.model == m) & (sbp.metric == FPRMETRIC[t])],
+                      "estimate", src, lo="ci_low", hi="ci_high")
+
+    src = "datasets/sparkov/processed/fingerprint.json"
+    sfp = json.loads((DATA / src.removeprefix("datasets/")).read_text())
+    ids = set(pd.read_csv(Path(a.sparkov) / "runs_log.csv").dataset_id.astype(str))
+    assert ids == {sfp["id"]}, f"Sparkov runs used dataset_id {ids}, fingerprint {sfp['id']}"
+    for split, w in {"train": "Train", "val": "Val", "test": "Test"}.items():
+        s = sfp["splits"][split]
+        put(sp(f"dataRows{w}"), s["rows"], src, "{:,.0f}")
+        put(sp(f"dataFraudPct{w}"), 100 * s["fraud_rate"], src, "{:.2f}")
+        put(sp(f"dataDays{w}"), (s["t_max"] - s["t_min"]) / 86400, src, "{:.1f}")
+    put(sp("dataRowsTotal"), sum(s["rows"] for s in sfp["splits"].values()), src, "{:,.0f}")
+    ste = sfp["splits"]["test"]
+    ste_days = (ste["t_max"] - ste["t_min"]) / 86400
+    put(sp("testRowsPerDay"), ste["rows"] / ste_days, src, "{:,.0f}")
+    put(sp("testFraudPerDay"), round(ste["rows"] * ste["fraud_rate"]) / ste_days, src, "{:.1f}")
+    put(sp("nWindowSpanDays"), ste_days / 4, src, "{:.1f}")
+    # cards and card groups of the Sparkov test set, counted from the split itself
+    src = "datasets/sparkov/processed/*.parquet + card_groups.assign_card_status"
+    tr_, va_, te_ = (pd.read_parquet(DATA / f"sparkov/processed/{x}.parquet")
+                     for x in ("train", "val", "test"))
+    put(sp("nCards"), pd.concat([tr_.card1, va_.card1, te_.card1]).nunique(), src, "{:,.0f}")
+    status = assign_card_status(tr_, va_, te_, te_.isFraud.to_numpy())
+    for gname, gw in GWORD.items():
+        in_g = pd.Series(status).isin(GROUPS[gname]).to_numpy()
+        put(sp(f"groupRows{gw}"), in_g.sum(), src, "{:,.0f}")
+        put(sp(f"groupFraud{gw}"), te_.isFraud.to_numpy()[in_g].sum(), src, "{:,.0f}")
+
+    # Sparkov: realised FPR / target per test window, and its range over models and windows
+    src = "sparkov: rolling_windows.csv + rolling_windows_ci.csv"
+    srw = pd.read_csv(S / "rolling_windows.csv").merge(
+        pd.read_csv(S / "rolling_windows_ci.csv"), on=["seed", "model", "target_fpr", "window"])
+    for m, w in MODELS.items():
+        for t, fpw in FPRWORD.items():
+            for win, ww in WWORD.items():
+                g = srw[(srw.model == m) & (srw.target_fpr == t) & (srw.window == win)]
+                put_stats(sp(f"fprRatio{w}{fpw}{ww}"), g, "fpr_ratio", src, "{:.2f}",
+                          lo="fpr_ratio_lo", hi="fpr_ratio_hi")
+    put(sp("nWindowBlocksMin"), srw.n_days.min(), src, "{:.0f}")
+    put(sp("nWindowBlocksMax"), srw.n_days.max(), src, "{:.0f}")
+    # window intervals (bounds averaged over seeds) that do not contain the target
+    cell = srw.groupby(["target_fpr", "model", "window"])[["fpr_ratio_lo", "fpr_ratio_hi"]].mean()
+    put(sp("nWindowCells"), len(cell.loc[0.001]), src, "{:.0f}")
+    for t, fpw in FPRWORD.items():
+        c_ = cell.loc[t]
+        put(sp(f"nWindowsExclOne{fpw}"), ((c_.fpr_ratio_lo > 1) | (c_.fpr_ratio_hi < 1)).sum(),
+            src, "{:.0f}")
+    # the cell (model, window) with the lowest mean ratio at 1%, reported without its name
+    one = srw[srw.target_fpr == 0.01]
+    m_, w_ = one.groupby(["model", "window"]).fpr_ratio.mean().idxmin()
+    put_stats(sp("fprRatioLowestFprone"), one[(one.model == m_) & (one.window == w_)],
+              "fpr_ratio", src, "{:.2f}", lo="fpr_ratio_lo", hi="fpr_ratio_hi")
+    for frame, pre, s_ in [(rw, "fprRatioRange", "rolling_windows.csv"),
+                           (srw, sp("fprRatioRange"), src)]:
+        cell = frame.groupby(["target_fpr", "model", "window"]).fpr_ratio.mean()
+        for t, fpw in FPRWORD.items():
+            put(f"{pre}{fpw}Min", cell.loc[t].min(), s_, "{:.2f}")
+            put(f"{pre}{fpw}Max", cell.loc[t].max(), s_, "{:.2f}")
+
+    # Sparkov: the main K grid, then the supplementary grid at the same budget ratio
+    srb = pd.read_csv(S / "review_budget.csv")
+    srci = pd.read_csv(S / "review_budget_recall_ci.csv")
+    xrb = pd.read_csv(S / "review_budget_extra_k.csv")
+    xrci = pd.read_csv(S / "review_budget_recall_ci_extra_k.csv")
+    assert sorted(xrb.k.unique()) == list(KWORD_EXTRA), "supplementary K grid differs"
+    for frame, cis, words, src in [
+            (srb, srci, KWORD, "sparkov: review_budget.csv + review_budget_recall_ci.csv"),
+            (xrb, xrci, KWORD_EXTRA,
+             "sparkov: review_budget_extra_k.csv + review_budget_recall_ci_extra_k.csv")]:
+        frame["gain"] = frame.recall_cum - frame.recall_policy_a
+        frame["saved_pct"] = 100 * frame.block_per_day / frame.alerts_per_day
+        for m, w in MODELS.items():
+            b = frame[frame.model == m]
+            for k, kw in words.items():
+                g = b[b.k == k]
+                c = cis[(cis.model == m) & (cis.k == k)].iloc[0]
+                put_stats(sp(f"recallThreeZone{w}{kw}"), g, "recall_cum", src)
+                put(sp(f"recallThreeZone{w}{kw}Lo"), c.ci_low, src)
+                put(sp(f"recallThreeZone{w}{kw}Hi"), c.ci_high, src)
+                put_stats(sp(f"recallPolicyA{w}{kw}"), g, "recall_policy_a", src)
+                put_stats(sp(f"gainVsA{w}{kw}"), g, "gain", src)
+                put(sp(f"gainVsA{w}{kw}Lo"), c.diff_vs_a_low, src)
+                put(sp(f"gainVsA{w}{kw}Hi"), c.diff_vs_a_high, src)
+                put_stats(sp(f"workSavedPct{w}{kw}"), g, "saved_pct", src, "{:.1f}")
+    src = "sparkov: review_budget.csv"
+    for m, w in MODELS.items():
+        b = srb[(srb.model == m) & (srb.k == srb.k.min())]
+        put_stats(sp(f"recallPolicyB{w}"), b, "recall_policy_b", src)
+        put_stats(sp(f"blockPerDay{w}"), b, "block_per_day", src, "{:.1f}")
+        put_stats(sp(f"blockFalsePerDay{w}"), b, "block_false_per_day", src, "{:.1f}")
+        put_stats(sp(f"fprBlockPct{w}"), b.assign(p=100 * b.fpr_block), "p", src, "{:.3f}")
+    both = pd.concat([srb, xrb])
+    put(sp("recallGapEqualTotalMax"),
+        (both.recall_cum - both.recall_policy_a_equal_total).abs().max(),
+        "sparkov: review_budget.csv + review_budget_extra_k.csv")
+
+    sbd = pd.read_csv(S / "block_per_day_summary.csv")
+    assert sbd.n_days.nunique() == 1, "every seed and model must use the same full test days"
+    src = "sparkov: block_per_day_summary.csv"
+    put(sp("nFullDaysTest"), sbd.n_days.iloc[0], src, "{:.0f}")
+    for m, w in MODELS.items():
+        for cnt, word in (("block", "blockDay"), ("block_false", "blockFalseDay")):
+            g = sbd[(sbd.model == m) & (sbd["count"] == cnt)]
+            assert len(g) == len(seeds), f"{src}: {m} {cnt} must have one row per seed"
+            for st, sw in BD_STATS.items():
+                put(sp(f"{word}{w}{sw}"), g[st].mean(), src, "{:.1f}")
+        g = sbd[(sbd.model == m) & (sbd["count"] == "block_per_1k")]
+        put(sp(f"blockDayPerThousand{w}Mean"), g["mean"].mean(), src, "{:.1f}")
+
+    # budget ratio = K / validation frauds per day. The supplementary grid follows from it.
+    src = "datasets/*/processed/val.parquet"
+    f_ieee, f_spk = val_fraud_per_day("ieee-cis"), val_fraud_per_day("sparkov")
+    put("valFraudPerDay", f_ieee, src, "{:.2f}")
+    put(sp("valFraudPerDay"), f_spk, src, "{:.2f}")
+    assert [round(k * f_spk / f_ieee) for k in KWORD] == list(KWORD_EXTRA), \
+        "the supplementary grid is not the main grid times the ratio of validation frauds per day"
+    for (k, kw), (kx, kxw) in zip(KWORD.items(), KWORD_EXTRA.items(), strict=True):
+        put(f"budgetRatio{kw}", k / f_ieee, src, "{:.2f}")
+        put(sp(f"budgetRatio{kxw}"), kx / f_spk, src, "{:.2f}")
+    for k, kw in KWORD.items():
+        put(sp(f"budgetRatio{kw}"), k / f_spk, src, "{:.1f}")
+
+
+OUT.parent.mkdir(parents=True, exist_ok=True)
+# 17 significant digits keep every float exact when the CSV is read back
+pd.DataFrame([{"key": k, **v} for k, v in NUM.items()]).to_csv(OUT, index=False,
+                                                                float_format="%.17g")
+print(f"[OK] {len(NUM)} numbers from {R}" + (f" and {a.sparkov}" if a.sparkov else ""))
+print(f"[OK] wrote {OUT}")

@@ -161,4 +161,11 @@ EOF
 **Notes**
 
 - A maximum difference of 0 in every file means that the local analysis reproduces the pooled files of the Colab run. `None` means that the file has only text columns.
-- The numbers, tables and figures of the paper are built from these files on the `paper` branch, with `paper/scripts/collect_numbers.py` and `paper/scripts/make_figures.py`. See `paper/REPRODUCE.md` on that branch.
+- `scripts/summarize_results.py` computes every reported number from these files and the data, and writes one table `results_summary.csv` (key, value, display format, source file). Add `--sparkov` to include the second dataset. `scripts/block_per_day.py` must run first, since the summary reads its output:
+
+  ```bash
+  OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/block_per_day.py
+  FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/block_per_day.py
+  PYTHONPATH=src uv run python scripts/summarize_results.py --results fraud_baselines_from_github_tuned_t4 \
+      --sparkov sparkov_from_github_tuned_t4 --data-root datasets
+  ```
