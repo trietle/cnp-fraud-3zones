@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from fraud_exp.evaluation.card_groups import EXPECTED, GROUPS, assign_card_status
+from fraud_exp.zones import BLOCK_FPR
 
 REPO = Path(__file__).resolve().parents[1]
 MODELS = {"logreg_embed": "LogReg", "lightgbm": "LightGBM", "xgboost": "XGBoost",
@@ -171,6 +172,10 @@ src = "block_per_day_summary.csv"
 bd = pd.read_csv(R / src)
 assert bd.n_days.nunique() == 1, "every seed and model must use the same full test days"
 put("nFullDaysTest", bd.n_days.iloc[0], src, "{:.0f}")
+# false declines that the BLOCK target allows on a full test day: target FPR x legitimate rows
+days = pd.read_csv(R / "block_per_day.csv").drop_duplicates("day")
+legit = (days.rows - days.fraud)[days.full_day]
+put("targetFalseBlockPerFullDay", BLOCK_FPR * legit.mean(), "block_per_day.csv", "{:.1f}")
 BD_STATS = {"mean": "Mean", "std": "SdDays", "q90": "Qninety", "max": "Max"}
 for m, w in MODELS.items():
     for cnt, word in (("block", "blockDay"), ("block_false", "blockFalseDay")):
