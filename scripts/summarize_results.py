@@ -78,6 +78,31 @@ def key_of(prefix: str, name: str) -> str:
     return prefix + name[0].upper() + name[1:] if prefix else name
 
 
+RULEWORD = {"static": "Static", "static_ltt": "StaticLtt", "rolling": "Rolling",
+            "rolling_ltt": "RollingLtt"}
+
+
+def put_rules(path: Path, prefix: str) -> None:
+    """Keys of threshold_rules.csv (scripts/threshold_rules.py) at a target FPR of 0.1%, whole test.
+
+    Per rule: rulesRatio Min and Max (range of the seed means of the boosted trees), rulesOver (seed
+    and model cells above the target, all models), rulesRecallXGBoost (seed mean). rulesCells is the
+    number of seed and model cells.
+    """
+    src = path.name
+    tr = pd.read_csv(path)
+    tr = tr[(tr.target_fpr == 0.001) & (tr.window == "all")]
+    put(key_of(prefix, "rulesCells"), tr.groupby("rule").size().iloc[0], src, "{:.0f}")
+    for rule, rw in RULEWORD.items():
+        t = tr[tr.rule == rule]
+        ratio = t[t.model.isin(BOOSTED)].groupby("model").fpr_ratio.mean()
+        put(key_of(prefix, f"rulesRatio{rw}Min"), ratio.min(), src, "{:.2f}")
+        put(key_of(prefix, f"rulesRatio{rw}Max"), ratio.max(), src, "{:.2f}")
+        put(key_of(prefix, f"rulesOver{rw}"), (t.fpr_ratio > 1).sum(), src, "{:.0f}")
+        put(key_of(prefix, f"rulesRecallXGBoost{rw}"),
+            t[t.model == "xgboost"].recall.mean(), src)
+
+
 def put_null_band(path: Path, prefix: str) -> None:
     """Keys of one threshold_null_band*.csv (scripts/threshold_null_band.py), targets 0.1% and 1%.
 
@@ -196,6 +221,7 @@ put("plattMaxDiff", max((pf.fpr_raw - pf.fpr_platt).abs().max(),
 
 # reference band of the realised FPR / target under no shift (scripts/threshold_null_band.py)
 put_null_band(R / "threshold_null_band.csv", "")
+put_rules(R / "threshold_rules.csv", "")
 
 # day blocks that each window touches (a window does not start at a day boundary)
 put("nWindowBlocksMin", rw.n_days.min(), src, "{:.0f}")
@@ -421,6 +447,7 @@ if a.sparkov:
     # Sparkov reference band: original split, then validation and windows matched to IEEE-CIS
     put_null_band(S / "threshold_null_band.csv", "sparkov")
     put_null_band(S / "threshold_null_band_matched.csv", "sparkovMatched")
+    put_rules(S / "threshold_rules.csv", "sparkov")
     # Sparkov: realised FPR / target per test window, and its range over models and windows
     src = "sparkov: rolling_windows.csv + rolling_windows_ci.csv"
     srw = pd.read_csv(S / "rolling_windows.csv").merge(
