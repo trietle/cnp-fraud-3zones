@@ -32,6 +32,10 @@ FPRWORD = {0.001: "Fprpointone", 0.005: "Fprpointfive", 0.01: "Fprone", 0.05: "F
 FPRMETRIC = {0.001: "recall@0.1%", 0.005: "recall@0.5%", 0.01: "recall@1.0%",
              0.05: "recall@5.0%"}
 WWORD = {"W1": "Wone", "W2": "Wtwo", "W3": "Wthree", "W4": "Wfour"}
+# windows of the reference band files: up to nine fixed-length windows, and the whole test set
+BANDWORD = {**WWORD, "W5": "Wfive", "W6": "Wsix", "W7": "Wseven", "W8": "Weight", "W9": "Wnine",
+            "all": "All"}
+BOOSTED = ["catboost", "lightgbm", "xgboost"]
 GWORD = {"Known fraud card": "Known", "Seen, no fraud": "Seen", "New card": "New",
          "No uid": "Nouid"}
 # K grid of Sparkov with the same budget ratio K / validation frauds per day as KWORD on IEEE-CIS
@@ -68,6 +72,61 @@ def put_stats(prefix: str, g: pd.DataFrame, col: str, source: str, fmt: str = "{
     if lo is not None:
         put(prefix + "Lo", g[lo].mean(), source, fmt)
         put(prefix + "Hi", g[hi].mean(), source, fmt)
+
+def key_of(prefix: str, name: str) -> str:
+    """Key with an optional prefix: the first letter of the name is then capitalised."""
+    return prefix + name[0].upper() + name[1:] if prefix else name
+
+
+def put_null_band(path: Path, prefix: str) -> None:
+    """Keys of one threshold_null_band*.csv (scripts/threshold_null_band.py), targets 0.1% and 1%.
+
+    Whole test set per model: nullRatio, nullBand Lo and Hi (seed means) and nullP (seed median of
+    the one-sided p value). Every window per model: nullAbove, the number of seeds above the band.
+    """
+    src = path.name
+    nb = pd.read_csv(path)
+
+    def k(name: str) -> str:
+        return key_of(prefix, name)
+
+    assert nb.n_boot.nunique() == 1 and nb.n_val_days.nunique() == 1
+    put(k("nullNBoot"), nb.n_boot.iloc[0], src, "{:,.0f}")
+    put(k("nullNValDays"), nb.n_val_days.iloc[0], src, "{:.0f}")
+    put(k("nullNNegVal"), nb.n_neg_val.iloc[0], src, "{:,.0f}")
+    wins = nb[nb.window != "all"]
+    put(k("nullNWindows"), wins.window.nunique(), src, "{:.0f}")
+    put(k("nullWindowDays"), wins.window_days.mean(), src, "{:.1f}")
+    for t, fpw in FPRWORD.items():
+        x = nb[nb.target_fpr == t]
+        if x.empty:
+            continue
+        assert x.k_val.nunique() == 1, f"{src}: k_val differs between seeds or models at {t}"
+        put(k(f"kVal{fpw}"), x.k_val.iloc[0], src, "{:,.0f}")
+        put(k(f"thrRelSd{fpw}"), x.thr_only_rel_sd.mean(), src, "{:.2f}")
+        put(k(f"thrRelSdIndep{fpw}"), (x.k_val ** -0.5).mean(), src, "{:.2f}")
+        xw = x[x.window != "all"]
+        put(k(f"nullSeedCells{fpw}"), len(xw), src, "{:.0f}")
+        put(k(f"nullSeedCellsAbove{fpw}"), xw.above_band.sum(), src, "{:.0f}")
+        for m, w in MODELS.items():
+            g = x[(x.model == m) & (x.window == "all")]
+            put(k(f"nullRatio{w}{fpw}All"), g.ratio_obs.mean(), src, "{:.2f}")
+            put(k(f"nullBand{w}{fpw}AllLo"), g.band_lo.mean(), src, "{:.2f}")
+            put(k(f"nullBand{w}{fpw}AllHi"), g.band_hi.mean(), src, "{:.2f}")
+            put(k(f"nullP{w}{fpw}All"), g.p_upper.median(), src, "{:.3f}")
+            for win, g in x[x.model == m].groupby("window"):
+                put(k(f"nullAbove{w}{fpw}{BANDWORD[win]}"), g.above_band.sum(), src, "{:.0f}")
+        # whole test set, boosted trees: range of the ratios and p values, mean band bounds
+        b = x[(x.window == "all") & x.model.isin(BOOSTED)].groupby("model").agg(
+            r=("ratio_obs", "mean"), lo=("band_lo", "mean"), hi=("band_hi", "mean"),
+            p=("p_upper", "median"))
+        put(k(f"nullRatioAllBoosted{fpw}Min"), b.r.min(), src, "{:.2f}")
+        put(k(f"nullRatioAllBoosted{fpw}Max"), b.r.max(), src, "{:.2f}")
+        put(k(f"nullBandAllBoosted{fpw}LoMean"), b.lo.mean(), src, "{:.2f}")
+        put(k(f"nullBandAllBoosted{fpw}HiMean"), b.hi.mean(), src, "{:.2f}")
+        put(k(f"nullPAllBoosted{fpw}Min"), b.p.min(), src, "{:.3f}")
+        put(k(f"nullPAllBoosted{fpw}Max"), b.p.max(), src, "{:.3f}")
+
 
 # --- overall test metrics: PR AUC and recall at target FPR
 src = "bootstrap_per_seed.csv"
@@ -134,6 +193,9 @@ for m, w in MODELS.items():
 put("plattRows", len(pf), src, "{:.0f}")
 put("plattMaxDiff", max((pf.fpr_raw - pf.fpr_platt).abs().max(),
                         (pf.recall_raw - pf.recall_platt).abs().max()), src)
+
+# reference band of the realised FPR / target under no shift (scripts/threshold_null_band.py)
+put_null_band(R / "threshold_null_band.csv", "")
 
 # day blocks that each window touches (a window does not start at a day boundary)
 put("nWindowBlocksMin", rw.n_days.min(), src, "{:.0f}")
@@ -298,7 +360,7 @@ if a.sparkov:
     S = Path(a.sparkov) / "tier1_multiseed"
 
     def sp(name: str) -> str:
-        return "sparkov" + name[0].upper() + name[1:]
+        return key_of("sparkov", name)
 
     def val_fraud_per_day(dataset: str) -> float:
         """Mean number of frauds per calendar day of the validation split."""
@@ -342,6 +404,9 @@ if a.sparkov:
         put(sp(f"groupRows{gw}"), in_g.sum(), src, "{:,.0f}")
         put(sp(f"groupFraud{gw}"), te_.isFraud.to_numpy()[in_g].sum(), src, "{:,.0f}")
 
+    # Sparkov reference band: original split, then validation and windows matched to IEEE-CIS
+    put_null_band(S / "threshold_null_band.csv", "sparkov")
+    put_null_band(S / "threshold_null_band_matched.csv", "sparkovMatched")
     # Sparkov: realised FPR / target per test window, and its range over models and windows
     src = "sparkov: rolling_windows.csv + rolling_windows_ci.csv"
     srw = pd.read_csv(S / "rolling_windows.csv").merge(

@@ -25,7 +25,8 @@ Variance matching (for comparing two datasets at the same sampling error):
     --window-days L     consecutive test windows of L days from the start of the test set, instead
                         of --n-windows equal windows. The remainder at the end is dropped.
 
-Writes <OUT_ROOT>_<suffix>/tier1_multiseed/threshold_null_band<tag>.csv.
+Writes <OUT_ROOT>_<suffix>/tier1_multiseed/threshold_null_band<tag>.csv (one row per seed, model,
+target and window, with the number of draws n_boot).
 
 Example: OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 \
     uv run python scripts/threshold_null_band.py --seeds 95 96 97 98 99
@@ -157,7 +158,7 @@ for sd, v in preds_by_seed.items():
                 lo, med, hi = np.percentile(ratio, [2.5, 50, 97.5])
                 t_lo, t_hi = np.percentile(thr_only, [2.5, 97.5])
                 rows.append(dict(seed=sd, model=name, target_fpr=alpha, window=w,
-                                 window_days=win_days[w], n_eval_days=n_eval[w],
+                                 window_days=win_days[w], n_eval_days=n_eval[w], n_boot=a.n_boot,
                                  n_val_days=n_days, n_neg_val=int(neg_va.sum()), k_val=k_val,
                                  ratio_obs=obs, band_lo=lo, band_med=med, band_hi=hi,
                                  thr_only_lo=t_lo, thr_only_hi=t_hi,

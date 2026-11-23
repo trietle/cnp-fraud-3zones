@@ -177,3 +177,9 @@ EOF
   FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 2000 \
       --val-neg-target 57203 --window-days 5.266756365740741 --tag _matched
   ```
+- `scripts/plot_results.py` draws the pooled results as vector PDF figures (realised FPR / target per window with the reference band, recall gain over policy A against the budget ratio, recall by card group). Each point is a mean over seeds of a column of the files above. It needs `results_summary.csv` and, for the Sparkov panels, the Sparkov folder:
+
+  ```bash
+  PYTHONPATH=src uv run python scripts/plot_results.py --results fraud_baselines_from_github_tuned_t4 \
+      --sparkov sparkov_from_github_tuned_t4
+  ```
