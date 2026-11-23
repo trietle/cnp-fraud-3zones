@@ -229,6 +229,20 @@ put("gainVsAMaxFromKthreehundred",
 src = "review_workload_split.csv"
 ws = pd.read_csv(R / src)
 put("recallGapEqualTotalMax", (ws.recall_cum - ws.recall_policy_a_equal_total).abs().max(), src)
+# expert who recognises a fraud in WARN with probability p (p = 1 above). The three zones reach
+# recall_block + p recall_warn, policy A p recall_policy_a and policy A= p recall_cum, so the three
+# zones exceed A= by (1 - p) recall_block. Keys at the lowest p of the grid {0.7, 0.8, 0.9, 1.0}.
+src = "review_budget.csv"
+P_LOW = 0.7
+for m, w in MODELS.items():
+    b = rb[rb.model == m].copy()
+    b["gap"] = (1 - P_LOW) * b.recall_block
+    b["gain_p"] = b.recall_block + P_LOW * (b.recall_warn - b.recall_policy_a)
+    put_stats(f"gapEqualTotal{w}Pseven", b[b.k == b.k.min()], "gap", src)
+    for k in (30, 1000):
+        put_stats(f"gainVsA{w}{KWORD[k]}Pseven", b[b.k == k], "gain_p", src)
+
+src = "review_workload_split.csv"
 ws["saved_pct"] = 100 * ws.block_per_day / ws.alerts_per_day
 for m, w in MODELS.items():
     for k, kw in KWORD.items():

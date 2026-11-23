@@ -2,7 +2,9 @@
 
 Reads <results>/tier1_multiseed/*.csv (and the same files of Sparkov) and writes to --out:
     gain_vs_ratio.pdf   recall gain of the three-zone policy over policy A against the budget
-                        ratio r = K / validation frauds per day, IEEE-CIS and Sparkov
+                        ratio r = K / validation frauds per day, IEEE-CIS and Sparkov, and
+                        for XGBoost on IEEE-CIS when an expert recognises a fraud in WARN with
+                        probability p in {0.7, 0.8, 0.9, 1.0}
     card_groups.pdf     recall at FPR 1% of each card group
     fpr_windows_both.pdf  realised FPR / target FPR over the four test windows, IEEE-CIS and
                           Sparkov on one y axis (only with --sparkov), with the reference band of
@@ -94,9 +96,31 @@ RATIO_SETS = [("IEEE-CIS", R, "", "valFraudPerDay")]
 if a.sparkov:
     RATIO_SETS.append(("Sparkov", Path(a.sparkov) / "tier1_multiseed", "_extra_k",
                        "sparkovValFraudPerDay"))
-fig, axes = plt.subplots(1, len(RATIO_SETS), figsize=(WIDTH, 2.6), sharex=True, sharey=True,
-                         squeeze=False)
-for ax, (name, res, suffix, fkey) in zip(axes[0], RATIO_SETS, strict=True):
+R_TICKS = [0.3, 1, 3, 10]  # plain log ticks of r. The grid points are marked on top.
+
+
+def ratio_axis(ax, ks, per_day, name):
+    """Log axis of r = K / per_day at the bottom, with the K grid of the dataset on top
+    (every second point labelled)."""
+    ax.axhline(0, color=MUTED, linewidth=0.8)
+    ax.set_xscale("log")
+    ax.set_xticks(R_TICKS, [f"{x:g}" for x in R_TICKS])
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax.set_xticks([], minor=True)
+    top = ax.secondary_xaxis("top")
+    labels = [str(k) if i % 2 == 0 else "" for i, k in enumerate(ks)]
+    top.set_xticks(np.array(ks) / per_day, labels)
+    top.set_xticks([], minor=True)
+    top.tick_params(colors=MUTED)
+    top.set_xlabel(f"{name}: {TEXT['kaxis']}", color=INK)
+
+
+# last panel: an expert who recognises a fraud in WARN with probability p (p = 1 elsewhere). The
+# three zones reach recall_block + p recall_warn and policy A p recall_policy_a (XGBoost, IEEE-CIS).
+P_GRID = [1.0, 0.9, 0.8, 0.7]
+fig, axes = plt.subplots(1, len(RATIO_SETS) + 1, figsize=(WIDTH, 2.6), sharex=True,
+                         sharey=True, squeeze=False)
+for ax, (name, res, suffix, fkey) in zip(axes[0], RATIO_SETS, strict=False):
     rb = pd.read_csv(res / f"review_budget{suffix}.csv")
     rci = pd.read_csv(res / f"review_budget_recall_ci{suffix}.csv")
     rb["gain"] = rb.recall_cum - rb.recall_policy_a
@@ -110,21 +134,21 @@ for ax, (name, res, suffix, fkey) in zip(axes[0], RATIO_SETS, strict=True):
         ax.fill_between(r, c.diff_vs_a_low, c.diff_vs_a_high, color=COLOR[m], alpha=0.12,
                         linewidth=0)
         ax.plot(r, g, color=COLOR[m], marker=MARKER[m], markersize=3.5, label=LABELS[m])
-    ax.axhline(0, color=MUTED, linewidth=0.8)
-    ax.set_xscale("log")
-    r_ticks = np.array(ks) / per_day
-    R_TICKS = [0.3, 0.5, 1, 2, 5, 10]  # plain log ticks of r. The grid points are marked on top.
-    ax.set_xticks(R_TICKS, [f"{x:g}" for x in R_TICKS])
-    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
-    ax.set_xticks([], minor=True)
-    top = ax.secondary_xaxis("top")
-    top.set_xticks(r_ticks, [str(k) for k in ks])
-    top.set_xticks([], minor=True)
-    top.tick_params(colors=MUTED)
-    top.set_xlabel(f"{name}: {TEXT['kaxis']}", color=INK)
+    ratio_axis(ax, ks, per_day, name)
+h, lab = axes[0, 0].get_legend_handles_labels()
+ax = axes[0, -1]
+rb = pd.read_csv(R / "review_budget.csv")
+x = rb[rb.model == "xgboost"]
+ks = sorted(x.k.unique())
+per_day = SUMMARY.loc["valFraudPerDay", "value"]
+for p, ls in zip(P_GRID, ["-", "--", "-.", ":"], strict=True):
+    g = (x.recall_block + p * (x.recall_warn - x.recall_policy_a)).groupby(x.k).mean().loc[ks]
+    ax.plot(np.array(ks) / per_day, g, color=COLOR["xgboost"], linestyle=ls, linewidth=1.2,
+            label=f"$p = {p:g}$")
+ratio_axis(ax, ks, per_day, "IEEE-CIS, XGBoost")
+ax.legend(frameon=False, loc="upper right", handlelength=2.2)
 fig.supxlabel(TEXT["raxis"], fontsize=8, y=-0.04)
 axes[0, 0].set_ylabel(TEXT["gain"])
-h, lab = axes[0, 0].get_legend_handles_labels()
 fig.legend(h, lab, bbox_to_anchor=(0.5, 1.1), loc="upper center", ncol=6, frameon=False,
            columnspacing=1.2, handletextpad=0.3)
 fig.savefig(F / "gain_vs_ratio.pdf")
