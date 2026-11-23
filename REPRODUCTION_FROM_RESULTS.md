@@ -177,6 +177,12 @@ EOF
   FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 10000 \
       --val-neg-target 57203 --window-days 5.266756365740741 --tag _matched
   ```
+- `scripts/threshold_rules.py` compares the threshold rule of the window tables with three rules fixed in advance: Learn-then-Test on validation (binomial p-value, delta = 0.05), the same rule re-estimated every test day on a sliding window of the 21 most recent labelled days with a label delay of 7 days, and Learn-then-Test on that sliding window. It writes `threshold_rules.csv` (realised FPR / target, recall and declines per day per window) and stops if its first rule does not reproduce `rolling_windows.csv`. Each run takes less than a minute on a CPU:
+
+  ```bash
+  OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_rules.py
+  FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_rules.py
+  ```
 - `scripts/plot_results.py` draws the pooled results as vector PDF figures (realised FPR / target per window with the reference band, recall gain over policy A against the budget ratio, with a panel for an expert who recognises a fraud in WARN with probability p, recall by card group). Each point is a mean over seeds of a column of the files above. It needs `results_summary.csv` and, for the Sparkov panels, the Sparkov folder:
 
   ```bash
