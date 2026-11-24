@@ -3,9 +3,11 @@
 Reads <results>/tier1_multiseed/*.csv (written by the pooling scripts), the per-seed metrics of
 tier1_seed_*/ and the split fingerprint and parquet files of the data. Writes one CSV with one row
 per number: key, value, fmt (the display format) and source (the file the number comes from).
-Mean and std are over seeds (training noise). Lo and Hi are the seed means of the 95% day-block
-bootstrap CI bounds (test-set noise). Keys hold letters only, digits are spelled out
-(gainVsACatBoostKonehundredMean). With --sparkov the keys of the second dataset start with sparkov.
+Mean and std are over seeds (training noise). Lo and Hi are the 95% two-level bootstrap CI of the
+mean over seeds (test days and seeds). Each pooled script writes this CI once per model, and it is
+joined to every seed row, so put_stats returns it unchanged. Keys hold letters only, digits are
+spelled out (gainVsACatBoostKonehundredMean). With --sparkov the keys of the second dataset start
+with sparkov.
 
 Output: <results>/tier1_multiseed/results_summary.csv (or --out).
 
@@ -66,7 +68,8 @@ def put(name: str, value: float, source: str, fmt: str = "{:.3f}") -> None:
 
 def put_stats(prefix: str, g: pd.DataFrame, col: str, source: str, fmt: str = "{:.3f}",
               lo: str | None = None, hi: str | None = None) -> None:
-    """Mean and std over seeds of `col`. Lo and Hi are the seed means of the CI bounds."""
+    """Mean and std over seeds of `col`. Lo and Hi come from the columns lo and hi, which hold
+    the same two-level CI on every seed row."""
     put(prefix + "Mean", g[col].mean(), source, fmt)
     put(prefix + "Std", g[col].std(ddof=1), source, fmt)
     if lo is not None:
@@ -106,11 +109,13 @@ def put_rules(path: Path, prefix: str) -> None:
 def put_null_band(path: Path, prefix: str) -> None:
     """Keys of one threshold_null_band*.csv (scripts/threshold_null_band.py), targets 0.1% and 1%.
 
-    Whole test set per model: nullRatio, nullBand Lo and Hi (seed means) and nullP (seed median of
-    the one-sided p value). Every window per model: nullAbove, the number of seeds above the band.
+    Whole test set per model: nullRatio (mean over seeds), nullBand Lo and Hi and nullP (band and
+    one-sided p value of the mean over seeds, threshold_null_band*_pooled.csv). Every window per
+    model: nullAbove, the number of seeds above their own band.
     """
     src = path.name
     nb = pd.read_csv(path)
+    pool = pd.read_csv(path.with_name(path.stem + "_pooled.csv"))
 
     def k(name: str) -> str:
         return key_of(prefix, name)
@@ -133,18 +138,17 @@ def put_null_band(path: Path, prefix: str) -> None:
         xw = x[x.window != "all"]
         put(k(f"nullSeedCells{fpw}"), len(xw), src, "{:.0f}")
         put(k(f"nullSeedCellsAbove{fpw}"), xw.above_band.sum(), src, "{:.0f}")
+        px = pool[(pool.target_fpr == t) & (pool.window == "all")].set_index("model")
         for m, w in MODELS.items():
-            g = x[(x.model == m) & (x.window == "all")]
-            put(k(f"nullRatio{w}{fpw}All"), g.ratio_obs.mean(), src, "{:.2f}")
-            put(k(f"nullBand{w}{fpw}AllLo"), g.band_lo.mean(), src, "{:.2f}")
-            put(k(f"nullBand{w}{fpw}AllHi"), g.band_hi.mean(), src, "{:.2f}")
-            put(k(f"nullP{w}{fpw}All"), g.p_upper.median(), src, "{:.3f}")
+            put(k(f"nullRatio{w}{fpw}All"), px.ratio_obs[m], src, "{:.2f}")
+            put(k(f"nullBand{w}{fpw}AllLo"), px.band_lo[m], src, "{:.2f}")
+            put(k(f"nullBand{w}{fpw}AllHi"), px.band_hi[m], src, "{:.2f}")
+            put(k(f"nullP{w}{fpw}All"), px.p_upper[m], src, "{:.3f}")
             for win, g in x[x.model == m].groupby("window"):
                 put(k(f"nullAbove{w}{fpw}{BANDWORD[win]}"), g.above_band.sum(), src, "{:.0f}")
-        # whole test set, boosted trees: range of the ratios and p values, mean band bounds
-        b = x[(x.window == "all") & x.model.isin(BOOSTED)].groupby("model").agg(
-            r=("ratio_obs", "mean"), lo=("band_lo", "mean"), hi=("band_hi", "mean"),
-            p=("p_upper", "median"))
+        # whole test set, boosted trees: range of the ratios and p values, mean of the band bounds
+        b = px.loc[BOOSTED].rename(columns={"ratio_obs": "r", "band_lo": "lo", "band_hi": "hi",
+                                            "p_upper": "p"})
         put(k(f"nullRatioAllBoosted{fpw}Min"), b.r.min(), src, "{:.2f}")
         put(k(f"nullRatioAllBoosted{fpw}Max"), b.r.max(), src, "{:.2f}")
         put(k(f"nullBandAllBoosted{fpw}LoMean"), b.lo.mean(), src, "{:.2f}")
@@ -155,7 +159,16 @@ def put_null_band(path: Path, prefix: str) -> None:
 
 # --- overall test metrics: PR AUC and recall at target FPR
 src = "bootstrap_per_seed.csv"
-bp = pd.read_csv(R / src)
+CI_COLS = ["model", "metric", "ci_low", "ci_high"]
+
+
+def with_pooled_ci(per_seed: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+    """bootstrap_per_seed rows with the two-level CI of seed_bootstrap_table.csv."""
+    return per_seed.drop(columns=["ci_low", "ci_high"]).merge(table[CI_COLS],
+                                                              on=["model", "metric"])
+
+
+bp = with_pooled_ci(pd.read_csv(R / src), pd.read_csv(R / "seed_bootstrap_table.csv"))
 seeds = sorted(bp.seed.unique())
 put("nSeeds", len(seeds), src, "{:.0f}")
 put("nBoot", bp.n_boot.min(), src, "{:,.0f}")
@@ -198,7 +211,7 @@ for m, w in MODELS.items():
 # --- realised FPR / target and recall per test window
 src = "rolling_windows.csv + rolling_windows_ci.csv"
 rw = pd.read_csv(R / "rolling_windows.csv").merge(
-    pd.read_csv(R / "rolling_windows_ci.csv"), on=["seed", "model", "target_fpr", "window"])
+    pd.read_csv(R / "rolling_windows_ci.csv"), on=["model", "target_fpr", "window"])
 for m, w in MODELS.items():
     for t, fw in FPRWORD.items():
         for win, ww in WWORD.items():
@@ -298,8 +311,9 @@ for m, w in MODELS.items():
     put(f"blockDayPerThousand{w}Mean", g["mean"].mean(), src, "{:.1f}")
 
 # --- card groups at target FPR 1%
-src = "by_card_group.csv"
-cg = pd.read_csv(R / src)
+src = "by_card_group.csv + by_card_group_ci.csv"
+cg = pd.read_csv(R / "by_card_group.csv").merge(pd.read_csv(R / "by_card_group_ci.csv"),
+                                                on=["model", "group", "target_fpr"], how="left")
 for gname, gw in GWORD.items():
     n_rows, n_fraud = EXPECTED[GROUPS[gname][0]]
     put(f"groupRows{gw}", n_rows, "card_groups.EXPECTED", "{:,.0f}")
@@ -333,7 +347,7 @@ for k, kw in KWORD.items():
 for m, w in MODELS.items():
     put(f"selectionPraucSeeds{w}", sel[sel.k == sel.k.min()].by_pr_auc.eq(m).sum(), src, "{:.0f}")
 
-# --- PR AUC of every model against the best one (paired day bootstrap, per seed)
+# --- PR AUC of every model against the best one (paired two-level bootstrap of the mean)
 src = "pairwise_significance.csv"
 pw = pd.read_csv(R / src)
 pw = pw[pw.metric == "pr_auc"]
@@ -344,7 +358,6 @@ for _, r in pw.iterrows():
     put(f"prDiff{w}", r["diff"], src)
     put(f"prDiff{w}Lo", r.ci_low, src)
     put(f"prDiff{w}Hi", r.ci_high, src)
-    put(f"prDiffSeedsExcl{w}", r.n_excl_zero, src, "{:.0f}")
 
 # --- variants and other measures: recall by amount, a fixed WARN threshold, one WARN per card,
 # card precision at K
@@ -409,7 +422,8 @@ if a.sparkov:
         return float(v.groupby(v.TransactionDT // 86400).isFraud.sum().mean())
 
     src = "sparkov: bootstrap_per_seed.csv"
-    sbp = pd.read_csv(S / "bootstrap_per_seed.csv")
+    sbp = with_pooled_ci(pd.read_csv(S / "bootstrap_per_seed.csv"),
+                         pd.read_csv(S / "seed_bootstrap_table.csv"))
     assert sorted(sbp.seed.unique()) == seeds, "Sparkov and IEEE-CIS must use the same seeds"
     for m, w in MODELS.items():
         put_stats(sp(f"prauc{w}"), sbp[(sbp.model == m) & (sbp.metric == "pr_auc")], "estimate",
@@ -451,7 +465,7 @@ if a.sparkov:
     # Sparkov: realised FPR / target per test window, and its range over models and windows
     src = "sparkov: rolling_windows.csv + rolling_windows_ci.csv"
     srw = pd.read_csv(S / "rolling_windows.csv").merge(
-        pd.read_csv(S / "rolling_windows_ci.csv"), on=["seed", "model", "target_fpr", "window"])
+        pd.read_csv(S / "rolling_windows_ci.csv"), on=["model", "target_fpr", "window"])
     for m, w in MODELS.items():
         for t, fpw in FPRWORD.items():
             for win, ww in WWORD.items():
@@ -460,7 +474,7 @@ if a.sparkov:
                           lo="fpr_ratio_lo", hi="fpr_ratio_hi")
     put(sp("nWindowBlocksMin"), srw.n_days.min(), src, "{:.0f}")
     put(sp("nWindowBlocksMax"), srw.n_days.max(), src, "{:.0f}")
-    # window intervals (bounds averaged over seeds) that do not contain the target
+    # window intervals (two-level CI of the mean over seeds) that do not contain the target
     cell = srw.groupby(["target_fpr", "model", "window"])[["fpr_ratio_lo", "fpr_ratio_hi"]].mean()
     put(sp("nWindowCells"), len(cell.loc[0.001]), src, "{:.0f}")
     for t, fpw in FPRWORD.items():

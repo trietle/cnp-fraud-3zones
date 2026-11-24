@@ -30,6 +30,7 @@ from fraud_exp.evaluation.review_budget import (  # noqa: E402
     zone_metrics,
 )
 from fraud_exp.evaluation.seed_preds import add_seed_args, load_context  # noqa: E402
+from fraud_exp.evaluation.statistics import two_level_ci  # noqa: E402
 from fraud_exp.evaluation.thresholds import threshold_at_fpr  # noqa: E402
 from fraud_exp.zones import BLOCK_FPR, K_GRID  # noqa: E402
 
@@ -101,14 +102,15 @@ for col, title in TABLES:
     print(f"\n{title} (mean ± std over seeds, test)")
     print(pd.DataFrame({f"K={k}": ms(budget[budget.k == k], col) for k in K_GRID}).to_string())
 
-# Bootstrap 95% CI over test days for cumulative recall. Both bounds are averaged over seeds.
+# Two-level bootstrap 95% CI (test days and seeds) of the mean over seeds of the cumulative recall
+# and of its gain over policy A. Every seed uses the same resampled days.
 rng = np.random.default_rng(a.boot_seed)
 day_idx = [np.flatnonzero(day_te == d) for d in days_te]
 draws = rng.integers(0, len(days_te), size=(a.n_boot, len(days_te)))
 ci_rows = []
 for name in order:
     for k in K_GRID:
-        lo_hi = []
+        r_seeds, d_seeds = [], []
         for v in preds_by_seed.values():
             t_block = threshold_at_fpr(y_va, v["val"][name], BLOCK_FPR)
             _, _, alert = zone_masks(v["test"][name], day_te, k, t_block)
@@ -117,16 +119,15 @@ for name in order:
             tp = np.array([hit[ix].sum() for ix in day_idx])
             tp_a = np.array([hit_a[ix].sum() for ix in day_idx])
             pos = np.array([(y_te[ix] == 1).sum() for ix in day_idx])
-            r = tp[draws].sum(1) / pos[draws].sum(1)
+            r_seeds.append(tp[draws].sum(1) / pos[draws].sum(1))
             r_d = (tp - tp_a)[draws].sum(1) / pos[draws].sum(1)      # three zones minus policy A
-            lo_hi.append(np.percentile(r, [2.5, 97.5]).tolist()
-                         + np.percentile(r_d, [2.5, 97.5]).tolist())
-        lo, hi, dlo, dhi = np.mean(lo_hi, axis=0)
+            d_seeds.append(r_d)
+        (lo, hi), (dlo, dhi) = two_level_ci(r_seeds), two_level_ci(d_seeds)
         ci_rows.append(dict(model=name, k=k, ci_low=lo, ci_high=hi,
                             diff_vs_a_low=dlo, diff_vs_a_high=dhi))
 ci = pd.DataFrame(ci_rows)
 ci.to_csv(agg / f"review_budget_recall_ci{EXTRA}.csv", index=False)
-print("\nCumulative recall, bootstrap 95% CI over test days")
+print("\nCumulative recall, two-level bootstrap 95% CI over test days and seeds")
 print(ci.assign(ci=lambda d: "[" + d.ci_low.map("{:.3f}".format) + ", "
                 + d.ci_high.map("{:.3f}".format) + "]")
       .pivot(index="model", columns="k", values="ci").reindex(order).to_string())

@@ -4,7 +4,8 @@ Groups: known fraud card, seen with no fraud, new card, and rows without a uid. 
 to describe results and never feed a model. Thresholds come from validation only.
 The printed row and fraud counts are checked against the counts of the reference experiments.
 If a line says DIFFERENT, the split or the uid rule differs and the tables must not be used.
-Writes by_card_group.csv to <OUT_ROOT>_<suffix>/tier1_multiseed/.
+Writes by_card_group.csv (per seed) and by_card_group_ci.csv (two-level bootstrap CI over test
+days and seeds) to <OUT_ROOT>_<suffix>/tier1_multiseed/.
 
 Example: uv run python scripts/eval_card_groups.py --seeds 95 96 97 98 99
 """
@@ -22,7 +23,7 @@ from fraud_exp.evaluation.card_groups import (
     assign_card_status_val,
 )
 from fraud_exp.evaluation.seed_preds import add_seed_args, load_context
-from fraud_exp.evaluation.statistics import day_block_rates
+from fraud_exp.evaluation.statistics import day_block_rates, two_level_ci
 from fraud_exp.evaluation.thresholds import threshold_at_fpr
 from fraud_exp.zones import FPR_TARGETS
 
@@ -60,22 +61,18 @@ _, day_codes = np.unique(ctx["day_te"], return_inverse=True)
 draws = np.random.default_rng(a.boot_seed).integers(
     0, day_codes.max() + 1, size=(a.n_boot, day_codes.max() + 1))
 
-rows = []
+rows, boot = [], {}   # boot: per-seed draws of recall and FPR for the two-level CI
 for sd, v in preds_by_seed.items():
     for name in common:
         for tgt in FPR_TARGETS:
             hit = v["test"][name] >= threshold_at_fpr(y_va, v["val"][name], tgt)
             for g, m in masks.items():
                 pos, neg = int((y_te[m] == 1).sum()), int((y_te[m] == 0).sum())
-                rec_b, fpr_b = day_block_rates(y_te[m], hit[m], day_codes[m], draws)
-                (r_lo, r_hi), (f_lo, f_hi) = (np.nanpercentile(x, [2.5, 97.5])
-                                              if not np.isnan(x).all() else (np.nan, np.nan)
-                                              for x in (rec_b, fpr_b))
+                boot.setdefault((name, g, tgt), []).append(
+                    day_block_rates(y_te[m], hit[m], day_codes[m], draws))
                 rows.append(dict(seed=sd, model=name, group=g, target_fpr=tgt,
                                  recall=float((hit & m & (y_te == 1)).sum() / max(pos, 1)),
-                                 fpr=float((hit & m & (y_te == 0)).sum() / max(neg, 1)),
-                                 recall_lo=r_lo, recall_hi=r_hi,
-                                 fpr_ratio_lo=f_lo / tgt, fpr_ratio_hi=f_hi / tgt))
+                                 fpr=float((hit & m & (y_te == 0)).sum() / max(neg, 1))))
         for g, m in masks.items():
             pos = int((y_te[m] == 1).sum())
             pr = float(average_precision_score(y_te[m], v["test"][name][m])) if pos >= 2 else np.nan
@@ -83,6 +80,14 @@ for sd, v in preds_by_seed.items():
 cg = pd.DataFrame(rows)
 cg["fpr_ratio"] = cg["fpr"] / cg["target_fpr"]
 cg.to_csv(agg / "by_card_group.csv", index=False)
+# two-level bootstrap 95% CI (test days and seeds) of the mean over seeds
+ci_rows = []
+for (name, g, tgt), b in boot.items():
+    (r_lo, r_hi), (f_lo, f_hi) = (two_level_ci([x[i] for x in b]) for i in (0, 1))
+    ci_rows.append(dict(model=name, group=g, target_fpr=tgt, recall_lo=r_lo, recall_hi=r_hi,
+                        fpr_ratio_lo=f_lo / tgt, fpr_ratio_hi=f_hi / tgt))
+ci = pd.DataFrame(ci_rows)
+ci.to_csv(agg / "by_card_group_ci.csv", index=False)
 
 order = [n for n in ["catboost", "lightgbm", "xgboost", "resnet_attn", "mlp", "logreg_embed"]
          if n in common]
@@ -104,8 +109,8 @@ for g in GROUPS:
                         "FPR / target 1%": ms(sub[sub.target_fpr == 0.01], "fpr_ratio")}
                        ).to_string())
 
-print("\nBootstrap 95% CI over test days, both bounds averaged over seeds (recall at FPR 1%)")
-ci = cg[cg.target_fpr == 0.01].groupby(["group", "model"])[["recall_lo", "recall_hi"]].mean()
+print("\nTwo-level bootstrap 95% CI over test days and seeds (recall at FPR 1%)")
+ci = ci[ci.target_fpr == 0.01].set_index(["group", "model"])
 cell = "[" + ci.recall_lo.map("{:.3f}".format) + ", " + ci.recall_hi.map("{:.3f}".format) + "]"
 print(cell.unstack("group").reindex(order).to_string())
 print(f"\nFiles in {agg}")

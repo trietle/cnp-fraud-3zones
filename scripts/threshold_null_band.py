@@ -26,7 +26,8 @@ Variance matching (for comparing two datasets at the same sampling error):
                         of --n-windows equal windows. The remainder at the end is dropped.
 
 Writes <OUT_ROOT>_<suffix>/tier1_multiseed/threshold_null_band<tag>.csv (one row per seed, model,
-target and window, with the number of draws n_boot).
+target and window, with the number of draws n_boot) and threshold_null_band<tag>_pooled.csv (the
+band of the mean over seeds from a two-level bootstrap over validation days and seeds).
 
 Example: OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 \
     uv run python scripts/threshold_null_band.py --seeds 95 96 97 98 99
@@ -40,6 +41,7 @@ import pandas as pd
 
 from fraud_exp.data.loading import TIME_COL
 from fraud_exp.evaluation.seed_preds import add_seed_args, load_context
+from fraud_exp.evaluation.statistics import two_level_means
 from fraud_exp.evaluation.thresholds import threshold_at_fpr
 
 
@@ -124,7 +126,8 @@ eval_draws = {w: rng.integers(0, n_days, size=(a.n_boot, n)) for w, n in n_eval.
 print(f"validation: {n_days} day blocks, {neg_va.sum():,} legitimate rows | windows (days): "
       + ", ".join(f"{w} {d:.1f} -> {n_eval[w]}" for w, d in win_days.items()))
 
-rows = []
+# pool: per-seed simulated ratios and observed ratio, per model, target and window
+rows, pool = [], {}
 t0 = time.time()
 for sd, v in preds_by_seed.items():
     for name in common:
@@ -155,6 +158,7 @@ for sd, v in preds_by_seed.items():
                 m = (win >= 0) if w == "all" else win == int(w[1:]) - 1
                 neg_w = (y_te[m] == 0)
                 obs = ((p_te[m] >= tau) & neg_w).sum() / neg_w.sum() / alpha
+                pool.setdefault((name, alpha, w), []).append((ratio, obs))
                 lo, med, hi = np.percentile(ratio, [2.5, 50, 97.5])
                 t_lo, t_hi = np.percentile(thr_only, [2.5, 97.5])
                 rows.append(dict(seed=sd, model=name, target_fpr=alpha, window=w,
@@ -170,7 +174,19 @@ for sd, v in preds_by_seed.items():
 out = pd.DataFrame(rows)
 out_file = agg / f"threshold_null_band{a.tag}.csv"
 out.to_csv(out_file, index=False)
-print(f"[OK] wrote {out_file}")
+# band of the mean over seeds: two-level bootstrap (validation days and seeds) of the simulated
+# ratio. p is the one-sided p value of the observed mean over seeds.
+pooled = []
+for (name, alpha, w), b in pool.items():
+    sim = two_level_means([r for r, _ in b])
+    obs = float(np.mean([o for _, o in b]))
+    lo, hi = np.percentile(sim, [2.5, 97.5])
+    pooled.append(dict(model=name, target_fpr=alpha, window=w, n_boot=a.n_boot, ratio_obs=obs,
+                       band_lo=lo, band_hi=hi, above_band=obs > hi,
+                       p_upper=(1 + (sim >= obs).sum()) / (1 + a.n_boot)))
+pooled_file = agg / f"threshold_null_band{a.tag}_pooled.csv"
+pd.DataFrame(pooled).to_csv(pooled_file, index=False)
+print(f"[OK] wrote {out_file} and {pooled_file}")
 show = out.groupby(["target_fpr", "model", "window"])[
     ["ratio_obs", "band_lo", "band_hi", "above_band"]].agg(
     {"ratio_obs": "mean", "band_lo": "mean", "band_hi": "mean", "above_band": "sum"})

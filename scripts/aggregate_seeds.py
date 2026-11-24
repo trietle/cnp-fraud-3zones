@@ -1,7 +1,8 @@
 """Mean and std over seeds, bootstrap 95% CI, pairwise tests and sliding windows on the test set.
 
 Reads the saved scores of every seed. No model is trained. Thresholds come from validation only.
-The bootstrap resamples whole days. Writes to <OUT_ROOT>_<suffix>/tier1_multiseed/.
+The bootstrap resamples whole days, and every CI of a mean over seeds is a two-level bootstrap
+over days and seeds (statistics.two_level_ci). Writes to <OUT_ROOT>_<suffix>/tier1_multiseed/.
 
 Example: uv run python scripts/aggregate_seeds.py --seeds 95 96 97 98 99
 """
@@ -27,6 +28,7 @@ from fraud_exp.evaluation.statistics import (  # noqa: E402
     pairwise_vs_reference,
     recall_metric_name,
     summarize_seeds,
+    two_level_ci,
 )
 from fraud_exp.evaluation.thresholds import threshold_at_fpr  # noqa: E402
 from fraud_exp.zones import FPR_TARGETS  # noqa: E402
@@ -47,7 +49,7 @@ long, draws = bootstrap_seeds(y_va, y_te, preds_by_seed, threshold_at_fpr, list(
                               n_boot=a.n_boot, seed=a.boot_seed, block_ids=block_ids)
 print(f"bootstrap done in {time.time() - t0:.0f}s | draws per model and metric: "
       f"{long['n_boot'].min()}")
-summary = summarize_seeds(long)
+summary = summarize_seeds(long, draws)
 long.to_csv(agg / "bootstrap_per_seed.csv", index=False)
 summary.to_csv(agg / "seed_bootstrap_table.csv", index=False)
 
@@ -59,17 +61,17 @@ pd.concat({"mean ± std": tab_mean, "95% CI": tab_ci}, axis=1).to_csv(
     agg / "seed_bootstrap_table_formatted.csv")
 print("\nMean ± std over seeds (test)")
 print(tab_mean.to_string())
-print("\nBootstrap 95% CI [2.5%, 97.5%], both bounds averaged over seeds (test)")
+print("\nTwo-level bootstrap 95% CI [2.5%, 97.5%] of the mean over seeds (test)")
 print(tab_ci.to_string())
 
 # 2. Is the difference to the best model real?
 pair = pairwise_vs_reference(long, draws)
 pair.to_csv(agg / "pairwise_significance.csv", index=False)
 print(f"\nReference: {pair.reference.iloc[0]}. diff = reference minus the other model.")
-print("significant = the 95% CI excludes 0 for every seed and always on the same side.")
+print("significant = the two-level 95% CI of the mean difference excludes 0.")
 for k in cols:
     tab = pair[pair.metric == k].set_index("model")[
-        ["diff", "ci_low", "ci_high", "n_excl_zero", "n_seeds", "significant"]]
+        ["diff", "ci_low", "ci_high", "n_seeds", "significant"]]
     print(f"\n{k}")
     print(tab.round(4).to_string())
 tied = pair[(pair.metric == PR_AUC) & ~pair.significant].model.tolist()
@@ -104,23 +106,23 @@ roll = pd.DataFrame(rows)
 roll["fpr_ratio"] = roll["fpr"] / roll["target_fpr"]
 roll.to_csv(agg / "rolling_windows.csv", index=False)
 
-# Bootstrap CI of the window tables. Days inside one window are resampled. The threshold stays
-# the one chosen on validation. The same resamples are used for every model and seed.
+# Two-level bootstrap CI of the window means over seeds. Days inside one window are resampled.
+# The threshold stays the one chosen on validation. The same resamples serve every model and seed.
 rng = np.random.default_rng(a.boot_seed)
 ci_rows = []
 for w in range(n_win):
     m = win == w
     days_w, codes_w = np.unique(block_ids[m], return_inverse=True)
     draws_w = rng.integers(0, len(days_w), size=(a.n_boot, len(days_w)))
-    for sd, v in preds_by_seed.items():
-        for name in common:
-            for tgt in FPR_TARGETS:
-                alert = v["test"][name][m] >= thrs[sd, name, tgt]
-                rec, fpr = day_block_rates(y_te[m], alert, codes_w, draws_w)
-                (r_lo, r_hi), (f_lo, f_hi) = (np.nanpercentile(x, [2.5, 97.5]) for x in (rec, fpr))
-                ci_rows.append(dict(seed=sd, model=name, target_fpr=tgt, window=f"W{w + 1}",
-                                    n_days=len(days_w), recall_lo=r_lo, recall_hi=r_hi,
-                                    fpr_ratio_lo=f_lo / tgt, fpr_ratio_hi=f_hi / tgt))
+    for name in common:
+        for tgt in FPR_TARGETS:
+            rec, fpr = zip(*(day_block_rates(y_te[m], v["test"][name][m] >= thrs[sd, name, tgt],
+                                             codes_w, draws_w)
+                             for sd, v in preds_by_seed.items()), strict=True)
+            (r_lo, r_hi), (f_lo, f_hi) = two_level_ci(rec), two_level_ci(fpr)
+            ci_rows.append(dict(model=name, target_fpr=tgt, window=f"W{w + 1}",
+                                n_days=len(days_w), recall_lo=r_lo, recall_hi=r_hi,
+                                fpr_ratio_lo=f_lo / tgt, fpr_ratio_hi=f_hi / tgt))
 ci = pd.DataFrame(ci_rows)
 ci.to_csv(agg / "rolling_windows_ci.csv", index=False)
 
@@ -141,8 +143,8 @@ for col, title in titles:
     print(f"\n{title} (mean ± std over seeds)")
     print(mean_std(sel, col).loc[order].to_string())
 
-ci_sel = ci[ci.target_fpr == a.window_fpr].groupby(["model", "window"]).mean(numeric_only=True)
-print(f"\nBootstrap 95% CI over the days inside each window, both bounds averaged over seeds "
+ci_sel = ci[ci.target_fpr == a.window_fpr].set_index(["model", "window"])
+print(f"\nTwo-level bootstrap 95% CI over the days inside each window and the seeds "
       f"(about {ci_sel.n_days.mean():.0f} days per window)")
 for col, title in [("fpr_ratio", "Actual FPR / target"),
                    ("recall", f"Recall at FPR {a.window_fpr:.1%}")]:

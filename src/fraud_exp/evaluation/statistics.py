@@ -4,10 +4,11 @@ Important limits:
 * The std across training seeds measures training variability only. It is not a confidence
   interval for performance on future transactions.
 * The bootstrap resamples blocks (here one block per day), because transactions of one day are
-  not independent. Its interval covers the uncertainty of the finite test set for one trained
-  model. It does not include training randomness. The two numbers answer different questions.
-* A difference between two models is called significant only when its interval excludes zero
-  for every seed and always lies on the same side.
+  not independent. All seeds share the same resampled days.
+* The CI of a mean over seeds is a two-level bootstrap (two_level_ci): each draw resamples the
+  days and, independently, the seeds. It covers test-set noise and training noise together.
+* A difference between two models is called significant when the two-level CI of its mean over
+  seeds excludes zero.
 """
 
 from __future__ import annotations
@@ -43,6 +44,24 @@ def _resample_indices(n: int, rng: np.random.Generator, blocks: list[np.ndarray]
 
 def _percentile_ci(values: np.ndarray, ci_alpha: float) -> tuple[float, float]:
     return float(np.quantile(values, ci_alpha / 2)), float(np.quantile(values, 1 - ci_alpha / 2))
+
+
+def two_level_means(per_seed, seed: int = 0) -> np.ndarray:
+    """Two-level bootstrap draws of the mean over seeds.
+
+    per_seed has shape (n_seeds, n_boot). Column b holds the statistic of every seed on the same
+    resampled days b. Each draw b also resamples the seeds with replacement. NaN draws are ignored.
+    """
+    x = np.asarray(per_seed, dtype=float)
+    pick = np.random.default_rng(seed).integers(0, x.shape[0], size=x.shape)
+    return np.nanmean(x[pick, np.arange(x.shape[1])], axis=0)
+
+
+def two_level_ci(per_seed, ci_alpha: float = 0.05, seed: int = 0) -> tuple[float, float]:
+    """Percentile CI of the mean over seeds from the two-level bootstrap (two_level_means)."""
+    mean = two_level_means(per_seed, seed)
+    return (float(np.nanquantile(mean, ci_alpha / 2)),
+            float(np.nanquantile(mean, 1 - ci_alpha / 2)))
 
 
 def aggregate_seeds(df: pd.DataFrame, group_cols: list[str],
@@ -123,43 +142,39 @@ def bootstrap_seeds(y_val, y_test, preds_by_seed: dict, threshold_fn, targets=FP
     return pd.DataFrame(rows), all_draws
 
 
-def summarize_seeds(long: pd.DataFrame) -> pd.DataFrame:
-    """Mean and std of the estimate over training seeds. The CI bounds are averaged over seeds."""
-    agg = aggregate_seeds(long, ["model", "metric"], ["estimate", "ci_low", "ci_high"])
-    return agg.rename(columns={"estimate_mean": "mean", "estimate_std": "std",
-                               "ci_low_mean": "ci_low", "ci_high_mean": "ci_high"}).drop(
-        columns=["ci_low_std", "ci_high_std"])
+def summarize_seeds(long: pd.DataFrame, draws: dict, ci_alpha: float = 0.05) -> pd.DataFrame:
+    """Mean and std of the estimate over training seeds, and the two-level CI of the mean."""
+    agg = aggregate_seeds(long, ["model", "metric"], ["estimate"])
+    agg = agg.rename(columns={"estimate_mean": "mean", "estimate_std": "std"})
+    ci = [two_level_ci([draws[sd][r.model][r.metric] for sd in sorted(draws)], ci_alpha)
+          for r in agg.itertuples()]
+    agg["ci_low"], agg["ci_high"] = [c[0] for c in ci], [c[1] for c in ci]
+    return agg
 
 
 def pairwise_vs_reference(long: pd.DataFrame, draws: dict, reference: str | None = None,
                           ci_alpha: float = 0.05) -> pd.DataFrame:
-    """Reference minus each other model, bootstrapped on the same resamples, per training seed.
+    """Reference minus each other model, mean over seeds, with the two-level CI of that mean.
 
-    The reference defaults to the model with the best mean PR AUC. A difference counts as
-    significant only when the CI excludes zero for every seed and always on the same side.
+    The reference defaults to the model with the best mean PR AUC. All models share the same
+    resampled days, so the differences are paired. A difference is significant when its CI
+    excludes zero.
     """
     pr = long[long.metric == PR_AUC].groupby("model")["estimate"].mean()
     reference = reference or pr.idxmax()
-    est = long.set_index(["seed", "model", "metric"])["estimate"]
+    est = long.groupby(["model", "metric"])["estimate"].mean()
+    seeds = sorted(draws)
     rows = []
-    for sd, d in draws.items():
-        for m in d:
-            if m == reference:
-                continue
-            for k in d[m]:
-                diff = d[reference][k] - d[m][k]
-                lo, hi = _percentile_ci(diff, ci_alpha)
-                rows.append({"seed": sd, "reference": reference, "model": m, "metric": k,
-                             "diff": float(est[sd, reference, k] - est[sd, m, k]),
-                             "ci_low": lo, "ci_high": hi, "excludes_zero": bool(lo > 0 or hi < 0),
-                             "side": int(np.sign(est[sd, reference, k] - est[sd, m, k]))})
-    per_seed = pd.DataFrame(rows)
-    g = per_seed.groupby(["reference", "model", "metric"], sort=False)
-    out = g.agg(diff=("diff", "mean"), ci_low=("ci_low", "mean"), ci_high=("ci_high", "mean"),
-                n_seeds=("seed", "size"), n_excl_zero=("excludes_zero", "sum"),
-                n_sides=("side", "nunique")).reset_index()
-    out["significant"] = (out.n_excl_zero == out.n_seeds) & (out.n_sides == 1)
-    return out.drop(columns="n_sides")
+    for m in draws[seeds[0]]:
+        if m == reference:
+            continue
+        for k in draws[seeds[0]][m]:
+            lo, hi = two_level_ci([draws[sd][reference][k] - draws[sd][m][k] for sd in seeds],
+                                  ci_alpha)
+            rows.append({"reference": reference, "model": m, "metric": k,
+                         "diff": float(est[reference, k] - est[m, k]), "ci_low": lo,
+                         "ci_high": hi, "n_seeds": len(seeds), "significant": lo > 0 or hi < 0})
+    return pd.DataFrame(rows)
 
 
 def format_summary(summary: pd.DataFrame, digits: int = 3) -> pd.DataFrame:

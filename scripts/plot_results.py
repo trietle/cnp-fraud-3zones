@@ -10,8 +10,9 @@ Reads <results>/tier1_multiseed/*.csv (and the same files of Sparkov) and writes
                           Sparkov on one y axis (only with --sparkov), with the reference band of
                           threshold_null_band.csv (scripts/threshold_null_band.py)
 With --lang vi the labels are in Vietnamese.
-Lines are means over seeds. Shaded bands and error bars are 95% bootstrap CIs over test days,
-both bounds averaged over seeds. Platt scaling is monotone and leaves FPR and recall unchanged
+Lines are means over seeds. Shaded bands and error bars are 95% two-level bootstrap CIs of the
+mean over seeds (test days and seeds). The reference band is that of the mean over seeds
+(threshold_null_band_pooled.csv). Platt scaling is monotone and leaves FPR and recall unchanged
 (platt_fpr_comparison.csv), so fpr_windows_both.pdf has no separate Platt panel.
 
 Example:
@@ -155,7 +156,8 @@ fig.savefig(F / "gain_vs_ratio.pdf")
 plt.close(fig)
 
 # --- recall by card group at FPR 1%
-cg = pd.read_csv(R / "by_card_group.csv")
+cg = pd.read_csv(R / "by_card_group.csv").merge(pd.read_csv(R / "by_card_group_ci.csv"),
+                                                on=["model", "group", "target_fpr"])
 cg = cg[cg.target_fpr == 0.01]
 groups = ["Known fraud card", "Seen, no fraud", "New card", "No uid"]
 g = cg.groupby(["model", "group"])[["recall", "recall_lo", "recall_hi"]].mean()
@@ -188,12 +190,12 @@ def fpr_window_panels(axes, results, name=""):
     """One panel per target FPR (0.1% and 1%): realised FPR / target of each model and window."""
     r = Path(results) / "tier1_multiseed"
     rw = pd.read_csv(r / "rolling_windows.csv").merge(
-        pd.read_csv(r / "rolling_windows_ci.csv"), on=["seed", "model", "target_fpr", "window"])
+        pd.read_csv(r / "rolling_windows_ci.csv"), on=["model", "target_fpr", "window"])
     s = rw.groupby(["target_fpr", "model", "window"])[["fpr_ratio", "fpr_ratio_lo",
                                                         "fpr_ratio_hi"]].mean()
-    # reference band under no shift (threshold_null_band.csv), bounds averaged over seeds
-    band = pd.read_csv(r / "threshold_null_band.csv").groupby(
-        ["target_fpr", "model", "window"])[["band_lo", "band_hi"]].mean()
+    # reference band of the mean over seeds under no shift
+    band = pd.read_csv(r / "threshold_null_band_pooled.csv").set_index(
+        ["target_fpr", "model", "window"])[["band_lo", "band_hi"]].sort_index()
     for ax, (t, ticks) in zip(axes, FPR_PANELS.items(), strict=True):
         ax.axhline(1.0, color=MUTED, linewidth=0.8, linestyle="--")
         for i in range(0, len(wins), 2):
