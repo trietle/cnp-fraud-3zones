@@ -49,7 +49,7 @@ long, draws = bootstrap_seeds(y_va, y_te, preds_by_seed, threshold_at_fpr, list(
                               n_boot=a.n_boot, seed=a.boot_seed, block_ids=block_ids)
 print(f"bootstrap done in {time.time() - t0:.0f}s | draws per model and metric: "
       f"{long['n_boot'].min()}")
-summary = summarize_seeds(long, draws)
+summary = summarize_seeds(long, draws, seed=a.boot_seed)
 long.to_csv(agg / "bootstrap_per_seed.csv", index=False)
 summary.to_csv(agg / "seed_bootstrap_table.csv", index=False)
 
@@ -65,7 +65,7 @@ print("\nTwo-level bootstrap 95% CI [2.5%, 97.5%] of the mean over seeds (test)"
 print(tab_ci.to_string())
 
 # 2. Is the difference to the best model real?
-pair = pairwise_vs_reference(long, draws)
+pair = pairwise_vs_reference(long, draws, seed=a.boot_seed)
 pair.to_csv(agg / "pairwise_significance.csv", index=False)
 print(f"\nReference: {pair.reference.iloc[0]}. diff = reference minus the other model.")
 print("significant = the two-level 95% CI of the mean difference excludes 0.")
@@ -119,7 +119,7 @@ for w in range(n_win):
             rec, fpr = zip(*(day_block_rates(y_te[m], v["test"][name][m] >= thrs[sd, name, tgt],
                                              codes_w, draws_w)
                              for sd, v in preds_by_seed.items()), strict=True)
-            (r_lo, r_hi), (f_lo, f_hi) = two_level_ci(rec), two_level_ci(fpr)
+            (r_lo, r_hi), (f_lo, f_hi) = (two_level_ci(x, seed=a.boot_seed) for x in (rec, fpr))
             ci_rows.append(dict(model=name, target_fpr=tgt, window=f"W{w + 1}",
                                 n_days=len(days_w), recall_lo=r_lo, recall_hi=r_hi,
                                 fpr_ratio_lo=f_lo / tgt, fpr_ratio_hi=f_hi / tgt))

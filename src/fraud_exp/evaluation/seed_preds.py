@@ -50,7 +50,8 @@ def add_seed_args(ap, default_seeds=(95, 96, 97, 98, 99)):
     ap.add_argument("--run-suffix", default=None, help="RUN_SUFFIX of the layout (env RUN_SUFFIX)")
     ap.add_argument("--n-boot", type=int, default=1000,
                     help="bootstrap draws, use 200 for a quick check")
-    ap.add_argument("--boot-seed", type=int, default=0)
+    ap.add_argument("--boot-seed", type=int, default=0,
+                    help="seed of the bootstrap, for the resampled days and the resampled seeds")
     return ap
 
 

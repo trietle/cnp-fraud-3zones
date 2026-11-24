@@ -83,7 +83,7 @@ cg.to_csv(agg / "by_card_group.csv", index=False)
 # two-level bootstrap 95% CI (test days and seeds) of the mean over seeds
 ci_rows = []
 for (name, g, tgt), b in boot.items():
-    (r_lo, r_hi), (f_lo, f_hi) = (two_level_ci([x[i] for x in b]) for i in (0, 1))
+    (r_lo, r_hi), (f_lo, f_hi) = (two_level_ci([x[i] for x in b], seed=a.boot_seed) for i in (0, 1))
     ci_rows.append(dict(model=name, group=g, target_fpr=tgt, recall_lo=r_lo, recall_hi=r_hi,
                         fpr_ratio_lo=f_lo / tgt, fpr_ratio_hi=f_hi / tgt))
 ci = pd.DataFrame(ci_rows)

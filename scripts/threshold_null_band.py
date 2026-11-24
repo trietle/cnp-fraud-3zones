@@ -178,7 +178,7 @@ out.to_csv(out_file, index=False)
 # ratio. p is the one-sided p value of the observed mean over seeds.
 pooled = []
 for (name, alpha, w), b in pool.items():
-    sim = two_level_means([r for r, _ in b])
+    sim = two_level_means([r for r, _ in b], seed=a.boot_seed)
     obs = float(np.mean([o for _, o in b]))
     lo, hi = np.percentile(sim, [2.5, 97.5])
     pooled.append(dict(model=name, target_fpr=alpha, window=w, n_boot=a.n_boot, ratio_obs=obs,

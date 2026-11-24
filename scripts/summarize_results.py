@@ -433,18 +433,33 @@ for m, w in MODELS.items():
             put(f"{lab}{w}{kw}Mean", r[f"{lab}_mean"], src)
             put(f"{lab}{w}{kw}Std", r[f"{lab}_std"], src)
 
+
+
+def val_fraud_per_day(dataset: str) -> float:
+    """Mean number of frauds per calendar day of the validation split."""
+    v = pd.read_parquet(DATA / f"{dataset}/processed/val.parquet",
+                        columns=["TransactionDT", "isFraud"])
+    return float(v.groupby(v.TransactionDT // 86400).isFraud.sum().mean())
+
+
+# realised FPR / target per window: range over models and windows
+cell = rw.groupby(["target_fpr", "model", "window"]).fpr_ratio.mean()
+for t, fpw in FPRWORD.items():
+    put(f"fprRatioRange{fpw}Min", cell.loc[t].min(), "rolling_windows.csv", "{:.2f}")
+    put(f"fprRatioRange{fpw}Max", cell.loc[t].max(), "rolling_windows.csv", "{:.2f}")
+# budget ratio = K / validation frauds per day
+src = "datasets/*/processed/val.parquet"
+f_ieee = val_fraud_per_day("ieee-cis")
+put("valFraudPerDay", f_ieee, src, "{:.2f}")
+for k, kw in KWORD.items():
+    put(f"budgetRatio{kw}", k / f_ieee, src, "{:.2f}")
+
 # --- Sparkov, the second dataset: overall numbers only, every key starts with sparkov
 if a.sparkov:
     S = Path(a.sparkov) / "tier1_multiseed"
 
     def sp(name: str) -> str:
         return key_of("sparkov", name)
-
-    def val_fraud_per_day(dataset: str) -> float:
-        """Mean number of frauds per calendar day of the validation split."""
-        v = pd.read_parquet(DATA / f"{dataset}/processed/val.parquet",
-                            columns=["TransactionDT", "isFraud"])
-        return float(v.groupby(v.TransactionDT // 86400).isFraud.sum().mean())
 
     src = "sparkov: bootstrap_per_seed.csv"
     sbp = with_pooled_ci(pd.read_csv(S / "bootstrap_per_seed.csv"),
@@ -511,12 +526,10 @@ if a.sparkov:
     m_, w_ = one.groupby(["model", "window"]).fpr_ratio.mean().idxmin()
     put_stats(sp("fprRatioLowestFprone"), one[(one.model == m_) & (one.window == w_)],
               "fpr_ratio", src, "{:.2f}", lo="fpr_ratio_lo", hi="fpr_ratio_hi")
-    for frame, pre, s_ in [(rw, "fprRatioRange", "rolling_windows.csv"),
-                           (srw, sp("fprRatioRange"), src)]:
-        cell = frame.groupby(["target_fpr", "model", "window"]).fpr_ratio.mean()
-        for t, fpw in FPRWORD.items():
-            put(f"{pre}{fpw}Min", cell.loc[t].min(), s_, "{:.2f}")
-            put(f"{pre}{fpw}Max", cell.loc[t].max(), s_, "{:.2f}")
+    cell = srw.groupby(["target_fpr", "model", "window"]).fpr_ratio.mean()
+    for t, fpw in FPRWORD.items():
+        put(sp(f"fprRatioRange{fpw}Min"), cell.loc[t].min(), src, "{:.2f}")
+        put(sp(f"fprRatioRange{fpw}Max"), cell.loc[t].max(), src, "{:.2f}")
 
     # Sparkov: the main K grid, then the supplementary grid at the same budget ratio
     srb = pd.read_csv(S / "review_budget.csv")
@@ -574,15 +587,13 @@ if a.sparkov:
         g = sbd[(sbd.model == m) & (sbd["count"] == "block_per_1k")]
         put(sp(f"blockDayPerThousand{w}Mean"), g["mean"].mean(), src, "{:.1f}")
 
-    # budget ratio = K / validation frauds per day. The supplementary grid follows from it.
+    # budget ratio of Sparkov. The supplementary grid follows from the ratio to IEEE-CIS.
     src = "datasets/*/processed/val.parquet"
-    f_ieee, f_spk = val_fraud_per_day("ieee-cis"), val_fraud_per_day("sparkov")
-    put("valFraudPerDay", f_ieee, src, "{:.2f}")
+    f_spk = val_fraud_per_day("sparkov")
     put(sp("valFraudPerDay"), f_spk, src, "{:.2f}")
     assert [round(k * f_spk / f_ieee) for k in KWORD] == list(KWORD_EXTRA), \
         "the supplementary grid is not the main grid times the ratio of validation frauds per day"
-    for (k, kw), (kx, kxw) in zip(KWORD.items(), KWORD_EXTRA.items(), strict=True):
-        put(f"budgetRatio{kw}", k / f_ieee, src, "{:.2f}")
+    for kx, kxw in KWORD_EXTRA.items():
         put(sp(f"budgetRatio{kxw}"), kx / f_spk, src, "{:.2f}")
     for k, kw in KWORD.items():
         put(sp(f"budgetRatio{kw}"), k / f_spk, src, "{:.1f}")

@@ -48,6 +48,8 @@ def two_level_means(per_seed, seed: int = 0) -> np.ndarray:
     per_seed has shape (n_seeds, n_boot). Column b holds the statistic of every seed on the same
     resampled days b. Each draw b also resamples the seeds with replacement. NaN draws are ignored.
     """
+    lengths = {len(d) for d in per_seed}
+    assert len(lengths) == 1, f"every seed needs the same draws on the same days, got {lengths}"
     x = np.asarray(per_seed, dtype=float)
     pick = np.random.default_rng(seed).integers(0, x.shape[0], size=x.shape)
     return np.nanmean(x[pick, np.arange(x.shape[1])], axis=0)
@@ -138,18 +140,22 @@ def bootstrap_seeds(y_val, y_test, preds_by_seed: dict, threshold_fn, targets=FP
     return pd.DataFrame(rows), all_draws
 
 
-def summarize_seeds(long: pd.DataFrame, draws: dict, ci_alpha: float = 0.05) -> pd.DataFrame:
-    """Mean and std of the estimate over training seeds, and the two-level CI of the mean."""
+def summarize_seeds(long: pd.DataFrame, draws: dict, ci_alpha: float = 0.05,
+                    seed: int = 0) -> pd.DataFrame:
+    """Mean and std of the estimate over training seeds, and the two-level CI of the mean.
+
+    seed drives the resampling of the seeds (two_level_means). Pass the bootstrap seed.
+    """
     agg = aggregate_seeds(long, ["model", "metric"], ["estimate"])
     agg = agg.rename(columns={"estimate_mean": "mean", "estimate_std": "std"})
-    ci = [two_level_ci([draws[sd][r.model][r.metric] for sd in sorted(draws)], ci_alpha)
+    ci = [two_level_ci([draws[sd][r.model][r.metric] for sd in sorted(draws)], ci_alpha, seed)
           for r in agg.itertuples()]
     agg["ci_low"], agg["ci_high"] = [c[0] for c in ci], [c[1] for c in ci]
     return agg
 
 
 def pairwise_vs_reference(long: pd.DataFrame, draws: dict, reference: str | None = None,
-                          ci_alpha: float = 0.05) -> pd.DataFrame:
+                          ci_alpha: float = 0.05, seed: int = 0) -> pd.DataFrame:
     """Reference minus each other model, mean over seeds, with the two-level CI of that mean.
 
     The reference defaults to the model with the best mean PR AUC. All models share the same
@@ -166,7 +172,7 @@ def pairwise_vs_reference(long: pd.DataFrame, draws: dict, reference: str | None
             continue
         for k in draws[seeds[0]][m]:
             lo, hi = two_level_ci([draws[sd][reference][k] - draws[sd][m][k] for sd in seeds],
-                                  ci_alpha)
+                                  ci_alpha, seed)
             rows.append({"reference": reference, "model": m, "metric": k,
                          "diff": float(est[reference, k] - est[m, k]), "ci_low": lo,
                          "ci_high": hi, "n_seeds": len(seeds), "significant": lo > 0 or hi < 0})

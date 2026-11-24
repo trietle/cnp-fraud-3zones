@@ -124,7 +124,7 @@ for name in order:
             r_seeds.append(tp[draws].sum(1) / pos[draws].sum(1))
             r_d = (tp - tp_a)[draws].sum(1) / pos[draws].sum(1)      # three zones minus policy A
             d_seeds.append(r_d)
-        (lo, hi), (dlo, dhi) = two_level_ci(r_seeds), two_level_ci(d_seeds)
+        (lo, hi), (dlo, dhi) = (two_level_ci(x, seed=a.boot_seed) for x in (r_seeds, d_seeds))
         ci_rows.append(dict(model=name, k=k, ci_low=lo, ci_high=hi,
                             diff_vs_a_low=dlo, diff_vs_a_high=dhi))
 ci = pd.DataFrame(ci_rows)
