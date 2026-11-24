@@ -110,6 +110,7 @@ def zone_metrics(y, score, day_ids, k: int, t_block: float, amount=None) -> dict
            "fpr_policy_a": (topk & (y == 0)).sum() / max(neg, 1),
            "precision_block": (y[block].mean() if block.any() else np.nan),
            "precision_warn": (y[warn].mean() if warn.any() else np.nan),
+           "precision_cum": (y[alert].mean() if alert.any() else np.nan),
            "block_per_day": block.sum() / n_days, "warn_per_day": warn.sum() / n_days,
            # share of all fraud that slips through, and fraud rate inside Allow
            "slip_rate": (allow & (y == 1)).sum() / max(pos, 1),

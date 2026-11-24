@@ -95,6 +95,8 @@ TABLES = [("recall_cum", "Cumulative recall (BLOCK plus WARN)"),
           ("recall_block", "Recall of BLOCK"),
           ("fpr_block", "FPR of BLOCK (target = BLOCK_FPR)"),
           ("precision_block", "Precision of BLOCK"), ("precision_warn", "Precision of WARN"),
+          ("precision_cum", "Cumulative precision (BLOCK plus WARN)"),
+          ("recall_amount", "Share of the fraud amount in BLOCK plus WARN"),
           ("fpr_cum", "Cumulative FPR"), ("allow_fraud_rate", "Fraud rate inside ALLOW"),
           ("val_threshold_alerts_per_day",
            "Alerts per day with the threshold frozen on validation")]
