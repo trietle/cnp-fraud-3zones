@@ -104,8 +104,13 @@ cp -r sparkov_from_github_tuned_t4/tier1_multiseed sparkov_from_github_tuned_t4/
 IEEE-CIS:
 
 ```
-for s in aggregate_seeds review_budget_seeds eval_card_groups rank_agreement model_selection \
-         card_precision fixed_warn_threshold segmented_warn one_warn_per_card
+for s in aggregate_seeds review_budget_seeds eval_card_groups
+do
+  OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 \
+    uv run python scripts/$s.py --seeds 95 96 97 98 99 --n-boot 10000
+done
+for s in rank_agreement model_selection card_precision fixed_warn_threshold segmented_warn \
+         one_warn_per_card
 do
   OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 \
     uv run python scripts/$s.py --seeds 95 96 97 98 99
@@ -115,26 +120,31 @@ done
 Sparkov, with the supplementary K grid:
 
 ```
-for s in aggregate_seeds review_budget_seeds eval_card_groups card_precision \
-         fixed_warn_threshold segmented_warn one_warn_per_card
+for s in aggregate_seeds review_budget_seeds eval_card_groups
+do
+  FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 \
+    uv run python scripts/$s.py --seeds 95 96 97 98 99 --n-boot 10000
+done
+for s in card_precision fixed_warn_threshold segmented_warn one_warn_per_card
 do
   FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 \
     uv run python scripts/$s.py --seeds 95 96 97 98 99
 done
 FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 \
-  uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99 --k-grid 4 6 13 39 65 129
+  uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99 --n-boot 10000 \
+  --k-grid 4 6 13 39 65 129
 ```
 
 **Output**
 
-`<results folder>/tier1_multiseed/`, for example `review_budget.csv`, `review_budget_recall_ci.csv`, `review_workload_split.csv`, `rolling_windows_ci.csv`, `seed_bootstrap_table.csv` and `by_card_group.csv`. Step 7.6 of `REPRODUCTION_COLAB.md` lists every file and its columns.
+`<results folder>/tier1_multiseed/`, for example `review_budget.csv`, `review_budget_recall_ci.csv`, `review_workload_split.csv`, `rolling_windows_ci.csv`, `seed_bootstrap_table.csv`, `by_card_group.csv` and `by_card_group_ci.csv`. Step 7.6 of `REPRODUCTION_COLAB.md` lists every file and its columns.
 
 **Notes**
 
 - The results folder is `<OUT_ROOT>_<RUN_SUFFIX>`, so `OUT_ROOT=./fraud_baselines_from_github` and `RUN_SUFFIX=tuned_t4` point to the downloaded folder.
 - The three zones of each test day: BLOCK is every score at or above `t_block`, chosen on validation at a target FPR of 0.1%. WARN is the K highest scores among the rest. ALLOW is all other transactions. K takes the values 30, 50, 100, 300, 500 and 1000. Policy A only reviews the top K, and policy B only blocks.
 - Every threshold comes from validation. The test set gives only the reported numbers.
-- The std over seeds measures training noise. The bootstrap CI over test days measures test set noise. The default is `--n-boot 1000` with a fixed bootstrap seed, so a rerun gives the same numbers.
+- The std over seeds measures training noise alone. Each CI is a two-level bootstrap: every draw resamples the test days (the same days for all seeds and models) and the seeds, and takes the mean over the resampled seeds. The CI is the 2.5th and 97.5th percentiles of this mean. `pairwise_significance.csv` marks a difference as significant when this CI excludes zero. The pooled CI files (`seed_bootstrap_table.csv`, `rolling_windows_ci.csv`, `review_budget_recall_ci.csv`, `by_card_group_ci.csv`) have no seed column. The default is `--n-boot 1000` with a fixed bootstrap seed, so a rerun gives the same numbers. The three scripts above use 10,000 draws. On a CPU, `aggregate_seeds.py` takes about 26 min on IEEE-CIS and 85 min on Sparkov.
 - `rank_agreement` and `model_selection` are IEEE-CIS only. The supplementary K grid of Sparkov keeps the ratio of K to the daily number of frauds equal to that of the main grid on IEEE-CIS.
 - `review_budget_seeds.py --k-grid ...` ends with exit code 1 even when it succeeds. Check that `review_budget_extra_k.csv` and `review_budget_recall_ci_extra_k.csv` were written.
 - Never change the files in `tier1_seed_<seed>/`. They are the trained results.
@@ -161,6 +171,7 @@ EOF
 **Notes**
 
 - A maximum difference of 0 in every file means that the local analysis reproduces the pooled files of the Colab run. `None` means that the file has only text columns.
+- The Colab run used 1,000 draws and a CI per seed. So the CI columns differ, and `rolling_windows_ci.csv`, `by_card_group.csv` and `pairwise_significance.csv` change layout. Every point estimate must still match.
 - `scripts/summarize_results.py` computes every reported number from these files and the data, and writes one table `results_summary.csv` (key, value, display format, source file). Add `--sparkov` to include the second dataset. `scripts/block_per_day.py` must run first, since the summary reads its output:
 
   ```bash
@@ -169,7 +180,7 @@ EOF
   PYTHONPATH=src uv run python scripts/summarize_results.py --results fraud_baselines_from_github_tuned_t4 \
       --sparkov sparkov_from_github_tuned_t4 --data-root datasets
   ```
-- `scripts/threshold_null_band.py` simulates, from the validation days alone, how far the realised FPR / target FPR can move when the test data follows the validation data (day-block bootstrap of the threshold and of the evaluation days). It writes `threshold_null_band.csv`. With `--val-neg-target` and `--window-days` it keeps the last validation days up to a number of legitimate rows and uses consecutive test windows of a fixed length, so that two datasets can be compared at the same sampling error. The third command matches Sparkov to IEEE-CIS: 57203 is the number of legitimate validation rows of IEEE-CIS (column `n_neg_val`) and 5.266756365740741 is the length in days of one of its four test windows (column `window_days`). With 10,000 draws the three runs take about 17, 81 and 17 minutes on a CPU:
+- `scripts/threshold_null_band.py` simulates, from the validation days alone, how far the realised FPR / target FPR can move when the test data follows the validation data (day-block bootstrap of the threshold and of the evaluation days). It writes `threshold_null_band.csv` (one band per seed) and `threshold_null_band_pooled.csv` (the band and the one-sided p value of the mean ratio over seeds, from the same two-level bootstrap over validation days and seeds). With `--val-neg-target` and `--window-days` it keeps the last validation days up to a number of legitimate rows and uses consecutive test windows of a fixed length, so that two datasets can be compared at the same sampling error. The third command matches Sparkov to IEEE-CIS: 57203 is the number of legitimate validation rows of IEEE-CIS (column `n_neg_val`) and 5.266756365740741 is the length in days of one of its four test windows (column `window_days`). With 10,000 draws the three runs take about 17, 81 and 17 minutes on a CPU:
 
   ```bash
   OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 10000
