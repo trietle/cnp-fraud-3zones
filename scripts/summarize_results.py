@@ -365,6 +365,18 @@ src = "review_budget.csv"
 for m, w in MODELS.items():
     for k, kw in KWORD.items():
         put_stats(f"recallAmount{w}{kw}", rb[(rb.model == m) & (rb.k == k)], "recall_amount", src)
+# share of the fraud amount against the share of fraud transactions in BLOCK plus WARN, and the
+# FPR (in %) and precision of BLOCK plus WARN
+cell = rb.groupby(["k", "model"])[["recall_cum", "recall_amount", "fpr_cum"]].mean()
+gap = (cell.recall_cum - cell.recall_amount).loc[30]
+put("recallAmountGapKthirtyMin", gap.min(), src)
+put("recallAmountGapKthirtyMax", gap.max(), src)
+for k in (30, 100):
+    put(f"fprCumPctMin{KWORD[k]}", 100 * cell.fpr_cum.loc[k].min(), src, "{:.1f}")
+    put(f"fprCumPctMax{KWORD[k]}", 100 * cell.fpr_cum.loc[k].max(), src, "{:.1f}")
+for m in ("logreg_embed", "xgboost"):
+    put_stats(f"precisionCum{MODELS[m]}Kthirty", rb[(rb.model == m) & (rb.k == 30)],
+              "precision_cum", src)
 src = "fixed_warn_threshold.csv"
 fw = pd.read_csv(R / src)
 fw["days_over_pct"] = 100 * fw.days_over_k
@@ -518,6 +530,8 @@ if a.sparkov:
                 put(sp(f"gainVsA{w}{kw}Lo"), c.diff_vs_a_low, src)
                 put(sp(f"gainVsA{w}{kw}Hi"), c.diff_vs_a_high, src)
                 put_stats(sp(f"workSavedPct{w}{kw}"), g, "saved_pct", src, "{:.1f}")
+    put_stats(sp("recallAmountXGBoostKfour"), xrb[(xrb.model == "xgboost") & (xrb.k == 4)],
+              "recall_amount", "sparkov: review_budget_extra_k.csv")
     put(sp("gainVsAMaxFromKthirtynine"),
         xrb[xrb.k >= 39].groupby(["model", "k"]).gain.mean().max(),
         "sparkov: review_budget_extra_k.csv")
