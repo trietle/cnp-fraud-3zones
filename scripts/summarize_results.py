@@ -107,10 +107,17 @@ def put_rules(path: Path, prefix: str) -> None:
 
     Per rule: rulesRatio Min and Max (range of the seed means of the boosted trees), rulesOver (seed
     and model cells above the target, all models), rulesRecallXGBoost (seed mean). rulesCells is the
-    number of seed and model cells.
+    number of seed and model cells. rulesGapRatio Min and Max: the static rule on the test days
+    after a gap (window "gap"), and nGapDays the length of that gap.
     """
     src = path.name
     tr = pd.read_csv(path)
+    gap = tr[(tr.target_fpr == 0.001) & (tr.rule == "static") & (tr.window == "gap")]
+    ratio = gap[gap.model.isin(BOOSTED)].groupby("model").fpr_ratio.mean()
+    put(key_of(prefix, "rulesGapRatioMin"), ratio.min(), src, "{:.2f}")
+    put(key_of(prefix, "rulesGapRatioMax"), ratio.max(), src, "{:.2f}")
+    days = tr[tr.rule == "static"].groupby("window").n_days.first()
+    put(key_of(prefix, "nGapDays"), days["all"] - days["gap"], src, "{:.0f}")
     tr = tr[(tr.target_fpr == 0.001) & (tr.window == "all")]
     put(key_of(prefix, "rulesCells"), tr.groupby("rule").size().iloc[0], src, "{:.0f}")
     for rule, rw in RULEWORD.items():

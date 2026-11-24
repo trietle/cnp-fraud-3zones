@@ -14,11 +14,13 @@ or re-estimated on recent labelled days. All parameters are fixed in advance.
     rolling_ltt  as rolling, with the static_ltt rule on each window.
 
 Each threshold is applied to the test rows of day d (rolling) or of the whole test set (static).
-Windows are the equal-length test windows of aggregate_seeds.py.
+Windows are the equal-length test windows of aggregate_seeds.py. The window "gap" holds the test
+days after the first G days, as if a gap of G days separated validation and test (G = 7 follows the
+one-week gap of Nguyen et al., AISTATS 2022). No model is retrained.
 
 Writes <OUT_ROOT>_<RUN_SUFFIX>/tier1_multiseed/threshold_rules.csv: one row per seed, model,
-target, rule and window (W1.., all) with the realised FPR / target, the recall and the declines
-per day.
+target, rule and window (W1.., all, gap) with the realised FPR / target, the recall, the declines
+per day and the number of test days.
 
 Example: OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 \\
     uv run python scripts/threshold_rules.py --seeds 95 96 97 98 99
@@ -40,6 +42,7 @@ ap.add_argument("--n-windows", type=int, default=4)
 ap.add_argument("--delta", type=float, default=0.05, help="error level of the guarantee")
 ap.add_argument("--window-len", type=int, default=21, help="L, labelled days per window")
 ap.add_argument("--label-delay", type=int, default=7, help="D, days until a label arrives")
+ap.add_argument("--gap-days", type=int, default=7, help="G, test days left out for the gap window")
 a = ap.parse_args()
 
 ctx = load_context(a)
@@ -52,6 +55,8 @@ edges = np.linspace(t_te.min(), t_te.max() + 1, a.n_windows + 1)
 win = np.clip(np.searchsorted(edges, t_te, side="right") - 1, 0, a.n_windows - 1)
 y_all, day_all = np.r_[y_va, y_te], np.r_[day_va, day_te]
 test_days = np.unique(day_te)
+masks = {f"W{w + 1}": win == w for w in range(a.n_windows)}
+masks |= {"all": np.ones(len(y_te), bool), "gap": day_te >= day_te.min() + a.gap_days}
 
 
 def ltt_target(y, alpha):
@@ -85,14 +90,13 @@ for sd, v in preds_by_seed.items():
                     f[on_d] = s_te[on_d] >= threshold(y_all[cal], s_all[cal], alpha, guaranteed)
                 flags[rule] = f
             for rule, f in flags.items():
-                for w in [*range(a.n_windows), "all"]:
-                    m = np.ones(len(y_te), bool) if w == "all" else win == w
+                for w, m in masks.items():
                     neg, pos = m & (y_te == 0), m & (y_te == 1)
-                    rows.append(dict(seed=sd, model=name, target_fpr=alpha, rule=rule,
-                                     window="all" if w == "all" else f"W{w + 1}",
+                    rows.append(dict(seed=sd, model=name, target_fpr=alpha, rule=rule, window=w,
                                      fpr_ratio=(f & neg).sum() / neg.sum() / alpha,
                                      recall=(f & pos).sum() / max(pos.sum(), 1),
-                                     block_per_day=(f & m).sum() / len(np.unique(day_te[m]))))
+                                     block_per_day=(f & m).sum() / len(np.unique(day_te[m])),
+                                     n_days=len(np.unique(day_te[m]))))
 
 out = pd.DataFrame(rows)
 # check: the static rule reproduces the window ratios of aggregate_seeds.py
