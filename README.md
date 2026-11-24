@@ -42,7 +42,7 @@ The command `uv sync --inexact` installs the exact versions from `uv.lock` and k
 4. Train and evaluate one seed: `scripts/run_seed.sh <seed>`. For each model it runs the dev stage, the final stage on the test set and the zone analysis, then the calibration check. Finished stages are skipped. `scripts/run_local.sh` runs all seeds and both datasets in a row.
 5. Pool the seeds: `scripts/aggregate_seeds.py`, `scripts/review_budget_seeds.py` and the other analysis scripts listed below.
 
-The IEEE-CIS split has 472,432 train rows, 59,054 validation rows and 59,054 test rows. The test set covers 22 days.
+The IEEE-CIS split has 472,432 train rows, 59,054 validation rows and 59,054 test rows. The test set spans 21.1 days over 22 calendar days.
 
 ## Folder layout
 
@@ -102,20 +102,21 @@ Scripts by role:
 | Data | `download_ieee_cis.py`, `download_sparkov.py`, `convert_sparkov.py`, `prepare_data.py`, `check_cache.py`, `download_results.py` |
 | Training | `run_baseline.py`, `run_hpo.py`, `run_seed.sh`, `run_local.sh`, `stage_done.py`, `colab_run.sh`, `colab_hpo.sh` |
 | Per seed analysis | `analyze_zones.py`, `calibrate_scores.py` |
-| Pooled analysis | `aggregate_seeds.py`, `review_budget_seeds.py`, `ensemble_vote.py`, `eval_card_groups.py`, `fixed_warn_threshold.py`, `segmented_warn.py`, `one_warn_per_card.py`, `card_precision.py`, `rank_agreement.py`, `model_selection.py`, `smoke_test.sh` |
+| Pooled analysis | `aggregate_seeds.py`, `review_budget_seeds.py`, `eval_card_groups.py`, `block_per_day.py`, `threshold_null_band.py`, `threshold_rules.py`, `fixed_warn_threshold.py`, `segmented_warn.py`, `one_warn_per_card.py`, `card_precision.py`, `rank_agreement.py`, `smoke_test.sh` |
+| Summary and figures | `summarize_results.py`, `plot_results.py` |
 
 ## Results (IEEE-CIS test set, five seeds)
 
-The values are the mean ± std over the seeds 95 to 99 of the Colab T4 run. `scripts/download_results.py` downloads this run to `fraud_baselines_from_github_tuned_t4/`. The 95% confidence interval comes from a day-block bootstrap over the test days. The std measures training noise and the CI measures the uncertainty of the finite test set. The two must not be added.
+The values are the mean ± std over the seeds 95 to 99 of the Colab T4 run. `scripts/download_results.py` downloads this run to `fraud_baselines_from_github_tuned_t4/`. The std over seeds measures training noise alone. The 95% confidence interval of the mean over seeds comes from a two-level bootstrap with 10,000 draws (`--n-boot 10000`). Each draw resamples the test days (in whole days) and, independently, the seeds. The CI therefore holds both the training noise and the noise of the finite test set.
 
 | Model | PR AUC | 95% CI | Recall at FPR 1% | 95% CI |
 |---|---|---|---|---|
-| `logreg_embed` | 0.429 ± 0.008 | [0.389, 0.471] | 0.359 ± 0.013 | [0.329, 0.389] |
-| `lightgbm` | 0.595 ± 0.004 | [0.551, 0.632] | 0.523 ± 0.006 | [0.486, 0.556] |
-| `xgboost` | 0.607 ± 0.005 | [0.566, 0.640] | 0.541 ± 0.008 | [0.509, 0.570] |
-| `catboost` | 0.592 ± 0.005 | [0.544, 0.634] | 0.525 ± 0.005 | [0.486, 0.563] |
-| `mlp` | 0.511 ± 0.021 | [0.461, 0.557] | 0.458 ± 0.020 | [0.420, 0.497] |
-| `resnet_attn` | 0.492 ± 0.014 | [0.443, 0.534] | 0.441 ± 0.022 | [0.401, 0.480] |
+| `logreg_embed` | 0.429 ± 0.008 | [0.387, 0.470] | 0.359 ± 0.013 | [0.328, 0.389] |
+| `lightgbm` | 0.595 ± 0.004 | [0.553, 0.631] | 0.523 ± 0.006 | [0.487, 0.556] |
+| `xgboost` | 0.607 ± 0.005 | [0.568, 0.640] | 0.541 ± 0.008 | [0.509, 0.571] |
+| `catboost` | 0.592 ± 0.005 | [0.544, 0.635] | 0.525 ± 0.005 | [0.485, 0.563] |
+| `mlp` | 0.511 ± 0.021 | [0.459, 0.558] | 0.458 ± 0.020 | [0.417, 0.500] |
+| `resnet_attn` | 0.492 ± 0.014 | [0.445, 0.537] | 0.441 ± 0.022 | [0.399, 0.483] |
 
 `scripts/aggregate_seeds.py` writes these values to `tier1_multiseed/seed_bootstrap_table_formatted.csv`. That file also holds the recall at FPR 0.1%, 0.5% and 5%.
 
