@@ -34,7 +34,7 @@ FPRMETRIC = {0.001: "recall@0.1%", 0.005: "recall@0.5%", 0.01: "recall@1.0%",
 WWORD = {"W1": "Wone", "W2": "Wtwo", "W3": "Wthree", "W4": "Wfour"}
 GWORD = {"Known fraud card": "Known", "Seen, no fraud": "Seen", "New card": "New",
          "No uid": "Nouid"}
-# supplementary K grid of Sparkov: the main grid times the ratio of the validation frauds per day
+# K grid of Sparkov with the same budget ratio K / validation frauds per day as KWORD on IEEE-CIS
 KWORD_EXTRA = {4: "Kfour", 6: "Ksix", 13: "Kthirteen", 39: "Kthirtynine", 65: "Ksixtyfive",
                129: "Konehundredtwentynine"}
 
@@ -96,6 +96,10 @@ put("testRowsPerDay", te["rows"] / te_days, src, "{:,.0f}")
 put("testFraudPerDay", te_fraud / te_days, src, "{:.0f}")
 put("targetFalseBlockPerDay", 0.001 * (te["rows"] - te_fraud) / te_days, src, "{:.1f}")
 put("newFraudPerDay", EXPECTED["new uid"][1] / te_days, src + " + card_groups.EXPECTED", "{:.0f}")
+# each capacity K as a share of the test transactions per day and as a multiple of the test frauds
+for k, kw in KWORD.items():
+    put(f"reviewSharePct{kw}", 100 * k / (te["rows"] / te_days), src, "{:.0f}")
+    put(f"capacityPerTestFraud{kw}", k / (te_fraud / te_days), src, "{:.1f}")
 put("nWindowSpanDays",(fp["splits"]["test"]["t_max"] - fp["splits"]["test"]["t_min"])
     / 86400 / 4, src, "{:.1f}")
 # Overall test metrics come from bootstrap_per_seed.csv (bp), not from the fingerprint above.
@@ -155,6 +159,9 @@ for m, w in MODELS.items():
         put_stats(f"gainVsA{w}{kw}", g, "gain", src)
         put(f"gainVsA{w}{kw}Lo", c.diff_vs_a_low, src)
         put(f"gainVsA{w}{kw}Hi", c.diff_vs_a_high, src)
+# largest gain over policy A (seed mean) of any model from K = 300 upwards
+put("gainVsAMaxFromKthreehundred",
+    rb[rb.k >= 300].groupby(["model", "k"]).gain.mean().max(), src)
 
 # same total alerts: recall equals policy A, the expert reviews K instead of K + BLOCK rows
 src = "review_workload_split.csv"
@@ -391,6 +398,9 @@ if a.sparkov:
                 put(sp(f"gainVsA{w}{kw}Lo"), c.diff_vs_a_low, src)
                 put(sp(f"gainVsA{w}{kw}Hi"), c.diff_vs_a_high, src)
                 put_stats(sp(f"workSavedPct{w}{kw}"), g, "saved_pct", src, "{:.1f}")
+    put(sp("gainVsAMaxFromKthirtynine"),
+        xrb[xrb.k >= 39].groupby(["model", "k"]).gain.mean().max(),
+        "sparkov: review_budget_extra_k.csv")
     src = "sparkov: review_budget.csv"
     for m, w in MODELS.items():
         b = srb[(srb.model == m) & (srb.k == srb.k.min())]

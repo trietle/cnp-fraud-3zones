@@ -169,3 +169,11 @@ EOF
   PYTHONPATH=src uv run python scripts/summarize_results.py --results fraud_baselines_from_github_tuned_t4 \
       --sparkov sparkov_from_github_tuned_t4 --data-root datasets
   ```
+- `scripts/threshold_null_band.py` simulates, from the validation days alone, how far the realised FPR / target FPR can move when the test data follows the validation data (day-block bootstrap of the threshold and of the evaluation days). It writes `threshold_null_band.csv`. With `--val-neg-target` and `--window-days` it keeps the last validation days up to a number of legitimate rows and uses consecutive test windows of a fixed length, so that two datasets can be compared at the same sampling error. The third command matches Sparkov to IEEE-CIS: 57203 is the number of legitimate validation rows of IEEE-CIS (column `n_neg_val`) and 5.266756365740741 is the length in days of one of its four test windows (column `window_days`). Each run takes a few minutes on a CPU:
+
+  ```bash
+  OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 2000
+  FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 2000
+  FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 2000 \
+      --val-neg-target 57203 --window-days 5.266756365740741 --tag _matched
+  ```
