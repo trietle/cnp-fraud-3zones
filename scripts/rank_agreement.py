@@ -4,7 +4,8 @@ For each daily budget K, Spearman's rho between two numbers of the six models on
     PR AUC over all test rows (mean over seeds)
     recall of the "new uid" group in the top K per day (mean over seeds)
 rho and its p-value use the six model means (n = 6, so the power is low). The 95% CI resamples
-test days, with the same resampled days for every model and every metric. The rho of single
+test days only, with the same resampled days for every model and every metric. It is not the
+two-level CI of fraud_exp.evaluation.statistics. The rho of single
 seeds is also given as mean ± std over seeds.
 Writes rank_agreement.csv and rank_agreement_models.csv (PR AUC and new-card recall at K of every
 seed and model) to <OUT_ROOT>_<suffix>/tier1_multiseed/.

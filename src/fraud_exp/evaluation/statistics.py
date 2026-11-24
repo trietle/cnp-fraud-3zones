@@ -42,10 +42,6 @@ def _resample_indices(n: int, rng: np.random.Generator, blocks: list[np.ndarray]
     return np.concatenate([blocks[i] for i in chosen])
 
 
-def _percentile_ci(values: np.ndarray, ci_alpha: float) -> tuple[float, float]:
-    return float(np.quantile(values, ci_alpha / 2)), float(np.quantile(values, 1 - ci_alpha / 2))
-
-
 def two_level_means(per_seed, seed: int = 0) -> np.ndarray:
     """Two-level bootstrap draws of the mean over seeds.
 
@@ -121,12 +117,13 @@ def bootstrap_models(y, preds: dict, thresholds: dict, n_boot: int = 1000, seed:
 
 
 def bootstrap_seeds(y_val, y_test, preds_by_seed: dict, threshold_fn, targets=FPR_TARGETS,
-                    n_boot: int = 1000, ci_alpha: float = 0.05, seed: int = 0, block_ids=None):
+                    n_boot: int = 1000, seed: int = 0, block_ids=None):
     """Bootstrap every model of every training seed on the test split.
 
     preds_by_seed is {train_seed: {"val": {model: p}, "test": {model: p}}}.
     threshold_fn(y_val, p_val, target_fpr) must use validation data only.
-    Returns (long table, draws). draws is {train_seed: {model: {metric: array}}}.
+    Returns (long table, draws). draws is {train_seed: {model: {metric: array}}}. The long table
+    holds the point estimate of each seed. CIs come from the draws (summarize_seeds).
     """
     rows, all_draws = [], {}
     for sd in sorted(preds_by_seed):
@@ -136,9 +133,8 @@ def bootstrap_seeds(y_val, y_test, preds_by_seed: dict, threshold_fn, targets=FP
         all_draws[sd] = draws
         for m in est:
             for k, e in est[m].items():
-                lo, hi = _percentile_ci(draws[m][k], ci_alpha)
-                rows.append({"seed": sd, "model": m, "metric": k, "estimate": e, "ci_low": lo,
-                             "ci_high": hi, "n_boot": len(draws[m][k]), "skipped": skipped})
+                rows.append({"seed": sd, "model": m, "metric": k, "estimate": e,
+                             "n_boot": len(draws[m][k]), "skipped": skipped})
     return pd.DataFrame(rows), all_draws
 
 

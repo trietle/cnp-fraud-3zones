@@ -2,7 +2,8 @@
 
 Each day, the k cards with the highest score are the alerts. A transaction without uid is its own
 card (a virtual single-use card). Reads the saved scores of every seed, no model is trained.
-Mean over days for each seed, then mean ± std over seeds. The 95% CI resamples test days.
+Mean over days for each seed, then mean ± std over seeds. The 95% CI of the seed mean resamples
+test days only, so it is not the two-level CI of fraud_exp.evaluation.statistics.
 Days without a fraudulent card are left out of both CP_k and NCP_k (n_days_used counts the others).
 Writes card_precision.csv to <OUT_ROOT>_<suffix>/tier1_multiseed/.
 

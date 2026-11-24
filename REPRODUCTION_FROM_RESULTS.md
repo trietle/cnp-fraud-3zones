@@ -109,7 +109,7 @@ do
   OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 \
     uv run python scripts/$s.py --seeds 95 96 97 98 99 --n-boot 10000
 done
-for s in rank_agreement model_selection card_precision fixed_warn_threshold segmented_warn \
+for s in rank_agreement card_precision fixed_warn_threshold segmented_warn \
          one_warn_per_card
 do
   OUT_ROOT=./fraud_baselines_from_github RUN_SUFFIX=tuned_t4 \
@@ -145,7 +145,7 @@ FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 \
 - The three zones of each test day: BLOCK is every score at or above `t_block`, chosen on validation at a target FPR of 0.1%. WARN is the K highest scores among the rest. ALLOW is all other transactions. K takes the values 30, 50, 100, 300, 500 and 1000. Policy A only reviews the top K, and policy B only blocks.
 - Every threshold comes from validation. The test set gives only the reported numbers.
 - The std over seeds measures training noise alone. Each CI is a two-level bootstrap: every draw resamples the test days (the same days for all seeds and models) and the seeds, and takes the mean over the resampled seeds. The CI is the 2.5th and 97.5th percentiles of this mean. `pairwise_significance.csv` marks a difference as significant when this CI excludes zero. The pooled CI files (`seed_bootstrap_table.csv`, `rolling_windows_ci.csv`, `review_budget_recall_ci.csv`, `by_card_group_ci.csv`) have no seed column. The default is `--n-boot 1000` with a fixed bootstrap seed, so a rerun gives the same numbers. The three scripts above use 10,000 draws. On a CPU, `aggregate_seeds.py` takes about 26 min on IEEE-CIS and 85 min on Sparkov.
-- `rank_agreement` and `model_selection` are IEEE-CIS only. The supplementary K grid of Sparkov keeps the ratio of K to the daily number of frauds equal to that of the main grid on IEEE-CIS.
+- `rank_agreement` is IEEE-CIS only. The supplementary K grid of Sparkov keeps the ratio of K to the daily number of frauds equal to that of the main grid on IEEE-CIS.
 - `review_budget_seeds.py --k-grid ...` ends with exit code 1 even when it succeeds. Check that `review_budget_extra_k.csv` and `review_budget_recall_ci_extra_k.csv` were written.
 - Never change the files in `tier1_seed_<seed>/`. They are the trained results.
 

@@ -196,7 +196,7 @@ uv run python scripts/calibrate_scores.py --seed <seed>
 IEEE-CIS:
 
 ```
-for s in aggregate_seeds review_budget_seeds eval_card_groups rank_agreement model_selection \
+for s in aggregate_seeds review_budget_seeds eval_card_groups rank_agreement \
          card_precision fixed_warn_threshold segmented_warn one_warn_per_card
 do
   OUT_ROOT=<drive>/fraud_baselines_from_github RUN_SUFFIX=tuned_t4 \
@@ -227,7 +227,7 @@ FRAUD_DATASET=sparkov OUT_ROOT=<drive>/sparkov_from_github RUN_SUFFIX=tuned_t4 \
 - The pooling scripts train nothing. They read the saved scores and choose every threshold on validation.
 - Zones: BLOCK is score at or above `t_block`, chosen on validation at a target FPR. WARN is the K highest scores per day among the rest. ALLOW is all other rows. The budget K takes the values 30, 50, 100, 300, 500 and 1000.
 - The std over seeds measures training noise. The bootstrap CI over test days measures test set noise. The two are reported separately. The default is `--n-boot 1000`. Use `--n-boot 200` only for a quick check.
-- `rank_agreement` and `model_selection` are IEEE-CIS only. The extra K grid 4 to 129 keeps the ratio of K to the daily number of frauds equal to that of IEEE-CIS.
+- `rank_agreement` is IEEE-CIS only. The extra K grid 4 to 129 keeps the ratio of K to the daily number of frauds equal to that of IEEE-CIS.
 - A post hoc recompute on a local machine is allowed. It reads the T4 scores only and trains nothing. Keep a backup of the old pooled files first, for example `tier1_multiseed_v1/`.
 
 ## Step 6: logging
@@ -338,7 +338,7 @@ A maximum difference of 0 in every file means that the local pooling reproduces 
 | Workload of the reviewers | `review_workload_split.csv` | `alerts_per_day`, `block_per_day`, `block_false_per_day`, `warn_per_day` |
 | Card groups (IEEE-CIS only) | `by_card_group.csv` | `recall`, `fpr`, CI bounds per group |
 | Other WARN rules | `fixed_warn_threshold.csv`, `segmented_warn.csv`, `one_warn_per_card.csv` | one row per seed, model and K (and `rule`) |
-| Model ranking (IEEE-CIS only) | `rank_agreement.csv`, `model_selection.csv` | `rho` with CI, `by_pr_auc`, `by_recall_at_k`, `diff` with CI |
+| Model ranking (IEEE-CIS only) | `rank_agreement.csv` | `rho` with a CI over test days |
 | Supplementary K grid (Sparkov) | `review_budget_extra_k.csv`, `review_budget_recall_ci_extra_k.csv` | as `review_budget*.csv` |
 
 **Notes**

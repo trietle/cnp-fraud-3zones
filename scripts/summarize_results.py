@@ -181,8 +181,7 @@ CI_COLS = ["model", "metric", "ci_low", "ci_high"]
 
 def with_pooled_ci(per_seed: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
     """bootstrap_per_seed rows with the two-level CI of seed_bootstrap_table.csv."""
-    return per_seed.drop(columns=["ci_low", "ci_high"]).merge(table[CI_COLS],
-                                                              on=["model", "metric"])
+    return per_seed.merge(table[CI_COLS], on=["model", "metric"])
 
 
 bp = with_pooled_ci(pd.read_csv(R / src), pd.read_csv(R / "seed_bootstrap_table.csv"))
@@ -341,14 +340,12 @@ for gname, gw in GWORD.items():
                   lo="recall_lo", hi="recall_hi")
         put_stats(f"groupPrauc{w}{gw}", g[g.target_fpr.isna()], "pr_auc", src)
 
-# --- descriptive: rank agreement and model selection
+# --- descriptive: rank agreement
 src = "rank_agreement.csv"
 ra = pd.read_csv(R / src)
 for _, r in ra.iterrows():
     kw = KWORD[int(r.k)]
     put(f"rho{kw}", r.rho, src, "{:.2f}")
-    put(f"rho{kw}Lo", r.ci_low, src, "{:.2f}")
-    put(f"rho{kw}Hi", r.ci_high, src, "{:.2f}")
     put(f"rhoSeed{kw}Mean", r.rho_seed_mean, src, "{:.2f}")
     put(f"rhoSeed{kw}Std", r.rho_seed_std, src, "{:.2f}")
 src = "rank_agreement_models.csv"
@@ -356,13 +353,6 @@ rm = pd.read_csv(R / src)
 for m, w in MODELS.items():
     for k, kw in KWORD.items():
         put_stats(f"recallNew{w}{kw}", rm[rm.model == m], f"recall_new_k{k}", src)
-src = "model_selection.csv"
-sel = pd.read_csv(R / src)
-for k, kw in KWORD.items():
-    put_stats(f"selectionDiff{kw}", sel[sel.k == k], "diff", src)
-# seeds (over all K) in which validation PR AUC picks each model
-for m, w in MODELS.items():
-    put(f"selectionPraucSeeds{w}", sel[sel.k == sel.k.min()].by_pr_auc.eq(m).sum(), src, "{:.0f}")
 
 # --- PR AUC of every model against the best one (paired two-level bootstrap of the mean)
 src = "pairwise_significance.csv"
@@ -435,8 +425,6 @@ for m, w in MODELS.items():
         for lab in ("cp", "ncp"):
             put(f"{lab}{w}{kw}Mean", r[f"{lab}_mean"], src)
             put(f"{lab}{w}{kw}Std", r[f"{lab}_std"], src)
-            put(f"{lab}{w}{kw}Lo", r[f"{lab}_ci_low"], src)
-            put(f"{lab}{w}{kw}Hi", r[f"{lab}_ci_high"], src)
 
 # --- Sparkov, the second dataset: overall numbers only, every key starts with sparkov
 if a.sparkov:

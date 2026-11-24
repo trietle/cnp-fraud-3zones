@@ -169,7 +169,7 @@ uv run python scripts/calibrate_scores.py --seed <seed>
 IEEE-CIS:
 
 ```
-for s in aggregate_seeds review_budget_seeds eval_card_groups rank_agreement model_selection \
+for s in aggregate_seeds review_budget_seeds eval_card_groups rank_agreement \
          card_precision fixed_warn_threshold segmented_warn one_warn_per_card
 do
   OUT_ROOT=./results_ieee RUN_SUFFIX=local \
@@ -199,7 +199,7 @@ FRAUD_DATASET=sparkov OUT_ROOT=./results_sparkov RUN_SUFFIX=local \
 - The pooling scripts train nothing. They read the saved scores and choose every threshold on validation.
 - Zones: BLOCK is score at or above `t_block`, chosen on validation at a target FPR. WARN is the K highest scores per day among the rest. ALLOW is all other rows. The budget K takes the values 30, 50, 100, 300, 500 and 1000.
 - The std over seeds measures training noise. The bootstrap CI over test days measures test set noise. The two are reported separately. The default is `--n-boot 1000`. Use `--n-boot 200` only for a quick check.
-- `rank_agreement` and `model_selection` are IEEE-CIS only. The extra K grid 4 to 129 keeps the ratio of K to the daily number of frauds equal to that of IEEE-CIS.
+- `rank_agreement` is IEEE-CIS only. The extra K grid 4 to 129 keeps the ratio of K to the daily number of frauds equal to that of IEEE-CIS.
 - `bash scripts/smoke_test.sh` runs the same pooling on the folders of `run_local.sh` with a small bootstrap.
 
 ## Step 6: logging
