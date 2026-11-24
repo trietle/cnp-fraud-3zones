@@ -11,6 +11,7 @@ or re-estimated on recent labelled days. All parameters are fixed in advance.
                  exchangeable.
     rolling      for each test day d, threshold_at_fpr on the labelled days [d - D - L, d - D) of
                  validation and test. D is the label delay and L the length of the window.
+                 Training days are not used, so the first test days have windows shorter than L.
     rolling_ltt  as rolling, with the static_ltt rule on each window.
 
 Each threshold is applied to the test rows of day d (rolling) or of the whole test set (static).
