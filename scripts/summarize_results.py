@@ -76,6 +76,23 @@ def put_stats(prefix: str, g: pd.DataFrame, col: str, source: str, fmt: str = "{
         put(prefix + "Lo", g[lo].mean(), source, fmt)
         put(prefix + "Hi", g[hi].mean(), source, fmt)
 
+def put_costs(prefix: str, d: pd.DataFrame, words: dict, src: str) -> None:
+    """Cost model with a perfect expert. Against policy A (same K reviews), the three zones cost
+    less iff c_fd < (missed amount of A - missed amount of the three zones) / false declines.
+    Against policy A= (same flagged set), they cost less iff c_fd / c_r < |B| / false declines.
+    Min and max over models of the mean over seeds."""
+    d = d.assign(breakeven=(d.missed_amount_policy_a - d.missed_amount)
+                 / (d.block_false_per_day * d.n_days),
+                 ratio=d.block_per_day / d.block_false_per_day)
+    cell = d.groupby(["k", "model"])[["breakeven", "ratio"]].mean()
+    for k, kw in words.items():
+        put(key_of(prefix, f"costBreakEvenMin{kw}"), cell.breakeven.loc[k].min(), src, "{:.0f}")
+        put(key_of(prefix, f"costBreakEvenMax{kw}"), cell.breakeven.loc[k].max(), src, "{:.0f}")
+    ratio = cell.ratio.groupby("model").mean()
+    put(key_of(prefix, "costRatioMin"), ratio.min(), src, "{:.1f}")
+    put(key_of(prefix, "costRatioMax"), ratio.max(), src, "{:.1f}")
+
+
 def key_of(prefix: str, name: str) -> str:
     """Key with an optional prefix: the first letter of the name is then capitalised."""
     return prefix + name[0].upper() + name[1:] if prefix else name
@@ -377,6 +394,7 @@ for k in (30, 100):
 for m in ("logreg_embed", "xgboost"):
     put_stats(f"precisionCum{MODELS[m]}Kthirty", rb[(rb.model == m) & (rb.k == 30)],
               "precision_cum", src)
+put_costs("", rb, {30: "Kthirty", 100: "Konehundred"}, src)
 src = "fixed_warn_threshold.csv"
 fw = pd.read_csv(R / src)
 fw["days_over_pct"] = 100 * fw.days_over_k
@@ -532,6 +550,7 @@ if a.sparkov:
                 put_stats(sp(f"workSavedPct{w}{kw}"), g, "saved_pct", src, "{:.1f}")
     put_stats(sp("recallAmountXGBoostKfour"), xrb[(xrb.model == "xgboost") & (xrb.k == 4)],
               "recall_amount", "sparkov: review_budget_extra_k.csv")
+    put_costs("sparkov", xrb, {4: "Kfour", 13: "Kthirteen"}, "sparkov: review_budget_extra_k.csv")
     put(sp("gainVsAMaxFromKthirtynine"),
         xrb[xrb.k >= 39].groupby(["model", "k"]).gain.mean().max(),
         "sparkov: review_budget_extra_k.csv")

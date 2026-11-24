@@ -333,7 +333,7 @@ A maximum difference of 0 in every file means that the local pooling reproduces 
 | PR AUC and recall at fixed FPR, mean ± std over seeds and 95% CI | `seed_bootstrap_table_formatted.csv` | one block for mean ± std, one block for the CI |
 | Is one model better than the reference model? | `pairwise_significance.csv` | `reference`, `diff`, `ci_low`, `ci_high`, `significant` |
 | FPR drift over the four test windows | `rolling_windows.csv`, `rolling_windows_ci.csv` | `fpr_ratio_lo`, `fpr_ratio_hi`, `recall_lo`, `recall_hi` |
-| Three zones under each daily budget K | `review_budget.csv` | `recall_block`, `recall_warn`, `recall_cum`, `recall_policy_a`, `fpr_block`, `precision_warn`, `fpr_cum`, `precision_cum`, `recall_amount` |
+| Three zones under each daily budget K | `review_budget.csv` | `recall_block`, `recall_warn`, `recall_cum`, `recall_policy_a`, `fpr_block`, `precision_warn`, `fpr_cum`, `precision_cum`, `recall_amount`, `missed_amount`, `missed_amount_policy_a`, `n_days` |
 | CI of the three zones and the gain over policy A | `review_budget_recall_ci.csv` | `ci_low`, `ci_high`, `diff_vs_a_low`, `diff_vs_a_high` |
 | Workload of the reviewers | `review_workload_split.csv` | `alerts_per_day`, `block_per_day`, `block_false_per_day`, `warn_per_day` |
 | Card groups (IEEE-CIS only) | `by_card_group.csv` | `recall`, `fpr`, CI bounds per group |
