@@ -97,7 +97,7 @@ def zone_metrics(y, score, day_ids, k: int, t_block: float, amount=None) -> dict
     equal_total = daily_topn_mask(
         score, day_ids, {d: int(alert[np.asarray(day_ids) == d].sum()) for d in days_u})
     amt = None if amount is None else np.asarray(amount, dtype=float)
-    out = {"k": k, "alerts_per_day": alert.sum() / n_days,
+    out = {"k": k, "n_days": n_days, "alerts_per_day": alert.sum() / n_days,
            "recall_block": (block & (y == 1)).sum() / max(pos, 1),
            "recall_warn": (warn & (y == 1)).sum() / max(pos, 1),
            "recall_cum": (alert & (y == 1)).sum() / max(pos, 1),
@@ -117,6 +117,7 @@ def zone_metrics(y, score, day_ids, k: int, t_block: float, amount=None) -> dict
            "allow_fraud_rate": (y[allow].mean() if allow.any() else np.nan)}
     if amt is not None:
         out["missed_amount"] = float(amt[allow & (y == 1)].sum())
+        out["missed_amount_policy_a"] = float(amt[~topk & (y == 1)].sum())
         out["recall_amount"] = float(amt[alert & (y == 1)].sum() / max(amt[y == 1].sum(), 1e-12))
     return out
 
