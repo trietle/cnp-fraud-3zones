@@ -49,6 +49,7 @@ UV_PROJECT_ENVIRONMENT=<path of the active Python 3.13 environment> uv run ruff 
 - The project needs Python 3.13. The versions of every package are pinned in `uv.lock`.
 - Without `UV_PROJECT_ENVIRONMENT`, uv creates its own `.venv` folder in the repository.
 - `--inexact` keeps packages that are already in the environment.
+- The project itself is installed in editable mode. Run `uv sync` only from the checkout you work in. A sync from another copy of the repository points the environment to that copy.
 
 ## Step 1: download the data
 
@@ -93,6 +94,7 @@ FRAUD_DATASET=sparkov uv run python scripts/check_cache.py
 - The split is chronological: 80% train, 10% validation, 10% test. An existing split is kept unless `--force` is given.
 - The preprocessor is fitted on train only. The test array holds features only. Test labels are read only after the test gate opens in Step 4.
 - `check_cache.py` only reads. It checks the rows, the row ids, the columns and the hashes of every split. Training also checks the hashes and stops on a stale cache.
+- With the Kaggle files, the split ids in `fingerprint.json` are `cb4e4ec32913` (IEEE-CIS) and `e46b8d439dff` (Sparkov), the ids of the T4 runs in `runs_log.csv`.
 
 ## Step 3: hyperparameter optimisation (optional)
 
@@ -198,9 +200,12 @@ FRAUD_DATASET=sparkov OUT_ROOT=./results_sparkov RUN_SUFFIX=local \
 
 - The pooling scripts train nothing. They read the saved scores and choose every threshold on validation.
 - Zones: BLOCK is score at or above `t_block`, chosen on validation at a target FPR. WARN is the K highest scores per day among the rest. ALLOW is all other rows. The budget K takes the values 30, 50, 100, 300, 500 and 1000.
-- The std over seeds measures training noise. The bootstrap CI over test days measures test set noise. The two are reported separately. The default is `--n-boot 1000`. Use `--n-boot 200` only for a quick check.
+- The std over seeds measures training noise. Each CI is a two-level bootstrap: every draw resamples the test days and the seeds. The default is `--n-boot 1000`. The reported CIs use `--n-boot 10000`. Use `--n-boot 200` only for a quick check.
 - `rank_agreement` is IEEE-CIS only. The extra K grid 4 to 129 keeps the ratio of K to the daily number of frauds equal to that of IEEE-CIS.
+- `review_budget_seeds.py --k-grid ...` ends with exit code 1 even when it succeeds. Check that `review_budget_extra_k.csv` and `review_budget_recall_ci_extra_k.csv` were written.
 - `bash scripts/smoke_test.sh` runs the same pooling on the folders of `run_local.sh` with a small bootstrap.
+- The reference band (`threshold_null_band.py`), the threshold rules (`threshold_rules.py`) and the daily BLOCK counts (`block_per_day.py`) also run on a local results folder. Use the commands of Step 4 of `REPRODUCTION_FROM_RESULTS.md` with `OUT_ROOT=./results_ieee` or `OUT_ROOT=./results_sparkov` and `RUN_SUFFIX=local`.
+- `summarize_results.py` and `plot_results.py` need `runs_log.csv`, which only the Colab notebooks write (Step 6). They stop on a local results folder and run on the T4 results only.
 
 ## Step 6: logging
 

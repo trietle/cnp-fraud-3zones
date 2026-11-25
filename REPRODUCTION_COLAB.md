@@ -226,7 +226,7 @@ FRAUD_DATASET=sparkov OUT_ROOT=<drive>/sparkov_from_github RUN_SUFFIX=tuned_t4 \
 - The pooling cell of the run notebook does the same when every seed of `POOL_SEEDS` is done.
 - The pooling scripts train nothing. They read the saved scores and choose every threshold on validation.
 - Zones: BLOCK is score at or above `t_block`, chosen on validation at a target FPR. WARN is the K highest scores per day among the rest. ALLOW is all other rows. The budget K takes the values 30, 50, 100, 300, 500 and 1000.
-- The std over seeds measures training noise. The bootstrap CI over test days measures test set noise. The two are reported separately. The default is `--n-boot 1000`. Use `--n-boot 200` only for a quick check.
+- The std over seeds measures training noise. Each CI is a two-level bootstrap: every draw resamples the test days and the seeds. The default is `--n-boot 1000`. The reported CIs use `--n-boot 10000` (Step 7.4). Use `--n-boot 200` only for a quick check.
 - `rank_agreement` is IEEE-CIS only. The extra K grid 4 to 129 keeps the ratio of K to the daily number of frauds equal to that of IEEE-CIS.
 - A post hoc recompute on a local machine is allowed. It reads the T4 scores only and trains nothing. Keep a backup of the old pooled files first, for example `tier1_multiseed_v1/`.
 
@@ -261,7 +261,7 @@ The Colab sessions leave all results on Drive. The analysis below runs by hand o
 
 - Drive splits a large folder into several zip files. Unzip all parts into the same folder.
 - The analysis needs `tier1_seed_<seed>/preds/`, `metrics/` and `logs/`, plus `runs_log.csv` and `tier1_multiseed/`. `models/` and `mlruns/` are the largest parts (about 7 GB for IEEE-CIS) and are not needed. They can be skipped to save time and disk space.
-- `.gitignore` does not list `fraud_baselines_from_github_tuned_t4/` and `sparkov_from_github_tuned_t4/` yet. Add the two names, or keep the download outside the repository, so that the results are never committed.
+- `.gitignore` lists `fraud_baselines_*/` and `sparkov_from_*/`, so the two results folders are never committed.
 
 ### 7.2 Check that the download is complete
 
@@ -281,8 +281,9 @@ done
 **Notes**
 
 - No `MISSING` line means that every model of every seed has its test scores and test metrics.
+- An unzip gives every file the time of the unzip. `stage_done.py --stage final` needs a test result that is newer than the frozen record, so it can print `MISSING` for a finished model in a downloaded folder. Then check that `tier1_seed_<seed>/preds/<model>_test.npy` and `tier1_seed_<seed>/metrics/<model>_test.json` exist for every model and seed.
 - `runs_log.csv` must have one row per seed with the same dataset id, GPU, Python, torch and CUDA versions.
-- `tier1_seed_<seed>/logs/test_access.log` must have one line per model (6 lines). More lines mean that the test gate was opened again.
+- `tier1_seed_<seed>/logs/test_access.log` must have one line per model (6 lines). More lines mean that the test gate was opened again, for example by a final stage that failed and was run again. Check in `mlflow.db` that the dev stage of that model did not run again in between, so that the frozen threshold and model stayed the same.
 
 ### 7.3 Keep a backup of the pooled files of Colab
 
@@ -304,7 +305,8 @@ FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 \
 
 **Notes**
 
-- Keep the default `--n-boot 1000`. The bootstrap seed is fixed, so a rerun gives the same numbers.
+- The reported CIs use `--n-boot 10000` for `aggregate_seeds`, `review_budget_seeds` and `eval_card_groups`. On a CPU, `aggregate_seeds.py` then takes about 26 min on IEEE-CIS and 85 min on Sparkov. The bootstrap seed is fixed, so a rerun gives the same numbers.
+- The reference band, the threshold rules, the daily BLOCK counts, the summary of every reported number and the figures follow with the commands of Step 4 of `REPRODUCTION_FROM_RESULTS.md`.
 - `review_budget_seeds.py --k-grid ...` ends with exit code 1 even when it succeeds, because it stops with `raise SystemExit("<message>")`. Check that `review_budget_extra_k.csv` and `review_budget_recall_ci_extra_k.csv` were written.
 
 ### 7.5 Compare with the pooled files of Colab
@@ -324,7 +326,7 @@ for root in ["fraud_baselines_from_github_tuned_t4", "sparkov_from_github_tuned_
 EOF
 ```
 
-A maximum difference of 0 in every file means that the local pooling reproduces the Colab pooling. `None` means that the file has only text columns, for example `seed_bootstrap_table_formatted.csv`. Its text is then compared in full. A file that exists only on one side (for example the `*_extra_k.csv` files) has no partner in the backup and is not listed.
+A maximum difference of 0 in every file means that the local pooling reproduces the Colab pooling. With `--n-boot 10000` the CI columns differ from the Colab files, which used 1,000 draws and a CI per seed, and some files change layout. Every point estimate must still match. `None` means that the file has only text columns, for example `seed_bootstrap_table_formatted.csv`. Its text is then compared in full. A file that exists only on one side (for example the `*_extra_k.csv` files) has no partner in the backup and is not listed.
 
 ### 7.6 Read the numbers for the report
 
@@ -336,7 +338,7 @@ A maximum difference of 0 in every file means that the local pooling reproduces 
 | Three zones under each daily budget K | `review_budget.csv` | `recall_block`, `recall_warn`, `recall_cum`, `recall_policy_a`, `fpr_block`, `precision_warn`, `fpr_cum`, `precision_cum`, `recall_amount`, `missed_amount`, `missed_amount_policy_a`, `n_days` |
 | CI of the three zones and the gain over policy A | `review_budget_recall_ci.csv` | `ci_low`, `ci_high`, `diff_vs_a_low`, `diff_vs_a_high` |
 | Workload of the reviewers | `review_workload_split.csv` | `alerts_per_day`, `block_per_day`, `block_false_per_day`, `warn_per_day` |
-| Card groups (IEEE-CIS only) | `by_card_group.csv` | `recall`, `fpr`, CI bounds per group |
+| Card groups | `by_card_group.csv`, `by_card_group_ci.csv` | `recall`, `fpr`, `pr_auc` per seed, CI bounds per model and group |
 | Other WARN rules | `fixed_warn_threshold.csv`, `segmented_warn.csv`, `one_warn_per_card.csv` | one row per seed, model and K (and `rule`) |
 | Model ranking (IEEE-CIS only) | `rank_agreement.csv` | `rho` with a CI over test days |
 | Supplementary K grid (Sparkov) | `review_budget_extra_k.csv`, `review_budget_recall_ci_extra_k.csv` | as `review_budget*.csv` |
@@ -344,6 +346,6 @@ A maximum difference of 0 in every file means that the local pooling reproduces 
 **Notes**
 
 - Take every reported number from these files, not from the printed output of a script. Note the file and the column of each number, so that it can be checked later.
-- Report the std over seeds and the bootstrap CI over test days separately. Do not add them.
+- Report the std over seeds and the two-level CI separately. Do not add them.
 - Every threshold is chosen on validation. The test set gives only the reported numbers.
 - A later fix of an analysis script needs only 7.3 to 7.5 again. The T4 scores stay the same.
