@@ -73,8 +73,10 @@ def put_stats(prefix: str, g: pd.DataFrame, col: str, source: str, fmt: str = "{
     put(prefix + "Mean", g[col].mean(), source, fmt)
     put(prefix + "Std", g[col].std(ddof=1), source, fmt)
     if lo is not None:
-        put(prefix + "Lo", g[lo].mean(), source, fmt)
-        put(prefix + "Hi", g[hi].mean(), source, fmt)
+        for end, c in (("Lo", lo), ("Hi", hi)):
+            # a mean of CI endpoints of single seeds would not be a CI, so only one value is allowed
+            assert g[c].nunique(dropna=False) == 1, f"{prefix}{end}: {c} differs across seed rows"
+            put(prefix + end, g[c].iloc[0], source, fmt)
 
 def put_costs(prefix: str, d: pd.DataFrame, words: dict, src: str) -> None:
     """Cost model with a perfect expert. Against policy A (same K reviews), the three zones cost
