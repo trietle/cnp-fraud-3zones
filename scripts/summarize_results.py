@@ -93,6 +93,8 @@ def put_costs(prefix: str, d: pd.DataFrame, words: dict, src: str) -> None:
     ratio = cell.ratio.groupby("model").mean()
     put(key_of(prefix, "costRatioMin"), ratio.min(), src, "{:.1f}")
     put(key_of(prefix, "costRatioMax"), ratio.max(), src, "{:.1f}")
+    if not prefix:  # the model of the abstract
+        put("costRatioXGBoost", ratio["xgboost"], src, "{:.1f}")
 
 
 def key_of(prefix: str, name: str) -> str:
