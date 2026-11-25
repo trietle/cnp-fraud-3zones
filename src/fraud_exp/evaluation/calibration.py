@@ -21,8 +21,13 @@ def ece(y, p, bins=15):
 
 
 def logit(p):
-    p = np.clip(p, 1e-6, 1 - 1e-6)
-    return np.log(p / (1 - p))
+    """Strictly increasing on [0, 1]. Only scores of exactly 0 or 1 are moved inside (0, 1).
+
+    A wider clip (for example at 1e-6) would tie every score below the clip, so a threshold
+    chosen on the calibrated scores could select other rows than on the raw scores.
+    """
+    p = np.clip(np.asarray(p, dtype=float), np.finfo(float).tiny, np.nextafter(1.0, 0.0))
+    return np.log(p) - np.log1p(-p)
 
 
 def fit_cal(method, y, p):
