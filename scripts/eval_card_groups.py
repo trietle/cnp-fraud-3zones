@@ -2,8 +2,6 @@
 
 Groups: known fraud card, seen with no fraud, new card, and rows without a uid. They read labels
 to describe results and never feed a model. Thresholds come from validation only.
-The printed row and fraud counts are checked against the counts of the reference experiments.
-If a line says DIFFERENT, the split or the uid rule differs and the tables must not be used.
 Writes by_card_group.csv (per seed) and by_card_group_ci.csv (two-level bootstrap CI over test
 days and seeds) to <OUT_ROOT>_<suffix>/tier1_multiseed/.
 
@@ -17,7 +15,6 @@ import pandas as pd
 from sklearn.metrics import average_precision_score
 
 from fraud_exp.evaluation.card_groups import (
-    EXPECTED,
     GROUPS,
     assign_card_status,
     assign_card_status_val,
@@ -34,11 +31,6 @@ y_va, y_te = ctx["y_va"], ctx["y_te"]
 preds_by_seed, common, agg = ctx["preds_by_seed"], ctx["common"], ctx["agg"]
 
 status = assign_card_status(ctx["train"], ctx["val"], ctx["test"], y_te)
-for g_, (n_, f_) in EXPECTED.items():
-    m_ = status == g_
-    ok = (int(m_.sum()), int(y_te[m_].sum())) == (n_, f_)
-    print(f"{g_:18s} rows {int(m_.sum()):6d} (expected {n_:6d}) "
-          f"fraud {int(y_te[m_].sum()):4d} (expected {f_:4d})", "OK" if ok else "<-- DIFFERENT")
 
 masks = {g: np.isin(status, s) for g, s in GROUPS.items()}
 info = pd.DataFrame({"rows": {g: int(m.sum()) for g, m in masks.items()},

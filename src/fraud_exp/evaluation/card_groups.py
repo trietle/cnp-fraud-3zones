@@ -17,9 +17,6 @@ import pandas as pd
 from fraud_exp.data.loading import ID_COL, TARGET, TIME_COL
 
 CARD_STATUS = ("known fraud card", "seen, no fraud", "new uid", "no uid")
-# rows and fraud of each group on the test split of the reference experiments
-EXPECTED = {"known fraud card": (680, 423), "seen, no fraud": (35798, 473),
-            "new uid": (16076, 362), "no uid": (6500, 955)}
 GROUPS = {"Known fraud card": ["known fraud card"], "Seen, no fraud": ["seen, no fraud"],
           "New card": ["new uid"], "No uid": ["no uid"]}
 

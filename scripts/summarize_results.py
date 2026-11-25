@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from fraud_exp.evaluation.card_groups import EXPECTED, GROUPS, assign_card_status
+from fraud_exp.evaluation.card_groups import GROUPS, assign_card_status
 from fraud_exp.zones import BLOCK_FPR
 
 REPO = Path(__file__).resolve().parents[1]
@@ -217,7 +217,6 @@ te_fraud = round(te["rows"] * te["fraud_rate"])
 put("testRowsPerDay", te["rows"] / te_days, src, "{:,.0f}")
 put("testFraudPerDay", te_fraud / te_days, src, "{:.0f}")
 put("targetFalseBlockPerDay", 0.001 * (te["rows"] - te_fraud) / te_days, src, "{:.1f}")
-put("newFraudPerDay", EXPECTED["new uid"][1] / te_days, src + " + card_groups.EXPECTED", "{:.0f}")
 # each capacity K as a share of the test transactions per day and as a multiple of the test frauds
 for k, kw in KWORD.items():
     put(f"reviewSharePct{kw}", 100 * k / (te["rows"] / te_days), src, "{:.0f}")
@@ -261,10 +260,6 @@ put("plattMaxDiff", max((pf.fpr_raw - pf.fpr_platt).abs().max(),
 put_null_band(R / "threshold_null_band.csv", "")
 put_rules(R / "threshold_rules.csv", "")
 
-# day blocks that each window touches (a window does not start at a day boundary)
-put("nWindowBlocksMin", rw.n_days.min(), src, "{:.0f}")
-put("nWindowBlocksMax", rw.n_days.max(), src, "{:.0f}")
-
 # --- three zones against policies A and B at the same K
 src = "review_budget.csv + review_budget_recall_ci.csv"
 rb = pd.read_csv(R / "review_budget.csv")
@@ -279,8 +274,6 @@ for m, w in MODELS.items():
         g = b[b.k == k]
         c = rci[(rci.model == m) & (rci.k == k)].iloc[0]
         put_stats(f"recallThreeZone{w}{kw}", g, "recall_cum", src)
-        put(f"recallThreeZone{w}{kw}Lo", c.ci_low, src)
-        put(f"recallThreeZone{w}{kw}Hi", c.ci_high, src)
         put_stats(f"recallPolicyA{w}{kw}", g, "recall_policy_a", src)
         put_stats(f"gainVsA{w}{kw}", g, "gain", src)
         put(f"gainVsA{w}{kw}Lo", c.diff_vs_a_low, src)
@@ -340,9 +333,6 @@ src = "by_card_group.csv + by_card_group_ci.csv"
 cg = pd.read_csv(R / "by_card_group.csv").merge(pd.read_csv(R / "by_card_group_ci.csv"),
                                                 on=["model", "group", "target_fpr"], how="left")
 for gname, gw in GWORD.items():
-    n_rows, n_fraud = EXPECTED[GROUPS[gname][0]]
-    put(f"groupRows{gw}", n_rows, "card_groups.EXPECTED", "{:,.0f}")
-    put(f"groupFraud{gw}", n_fraud, "card_groups.EXPECTED", "{:,.0f}")
     for m, w in MODELS.items():
         g = cg[(cg.model == m) & (cg.group == gname)]
         put_stats(f"groupRecall{w}{gw}", g[g.target_fpr == 0.01], "recall", src,
@@ -355,20 +345,12 @@ ra = pd.read_csv(R / src)
 for _, r in ra.iterrows():
     kw = KWORD[int(r.k)]
     put(f"rho{kw}", r.rho, src, "{:.2f}")
-    put(f"rhoSeed{kw}Mean", r.rho_seed_mean, src, "{:.2f}")
-    put(f"rhoSeed{kw}Std", r.rho_seed_std, src, "{:.2f}")
-src = "rank_agreement_models.csv"
-rm = pd.read_csv(R / src)
-for m, w in MODELS.items():
-    for k, kw in KWORD.items():
-        put_stats(f"recallNew{w}{kw}", rm[rm.model == m], f"recall_new_k{k}", src)
 
 # --- PR AUC of every model against the best one (paired two-level bootstrap of the mean)
 src = "pairwise_significance.csv"
 pw = pd.read_csv(R / src)
 pw = pw[pw.metric == "pr_auc"]
 assert pw.reference.nunique() == 1
-put(f"pairReference{MODELS[pw.reference.iloc[0]]}", 1, src, "{:.0f}")
 for _, r in pw.iterrows():
     w = MODELS[r.model]
     put(f"prDiff{w}", r["diff"], src)
@@ -402,38 +384,24 @@ for m, w in MODELS.items():
         g = fw[(fw.model == m) & (fw.k == k)]
         put_stats(f"fixedRatio{w}{kw}", g, "ratio_mean", src, "{:.2f}")
         put_stats(f"fixedRatioMax{w}{kw}", g, "ratio_max", src, "{:.2f}")
-        put_stats(f"fixedDaysOverPct{w}{kw}", g, "days_over_pct", src, "{:.0f}")
-        put_stats(f"fixedExcess{w}{kw}", g, "excess_per_day", src, "{:.1f}")
-        put_stats(f"fixedRecallWarn{w}{kw}", g, "recall_warn_fixed", src)
-        put_stats(f"topkRecallWarn{w}{kw}", g, "recall_warn_topk", src)
 fm = fw.groupby(["model", "k"]).days_over_pct.mean()
 put("fixedDaysOverPctMin", fm.min(), src, "{:.0f}")
 put("fixedDaysOverPctMax", fm.max(), src, "{:.0f}")
 src = "one_warn_per_card.csv"
 oc = pd.read_csv(R / src)
-oc["other_pct"] = 100 * oc.share_card_has_other_warn
 RULE = {"top K per day": "Topk", "one WARN per card and day": "Onecard"}
 for m, w in MODELS.items():
     for k, kw in KWORD.items():
         for rule, rw_ in RULE.items():
             g = oc[(oc.model == m) & (oc.k == k) & (oc.rule == rule)]
-            put_stats(f"recall{rw_}{w}{kw}", g, "recall", src)
             put_stats(f"recallCardDay{rw_}{w}{kw}", g, "recall_card_day", src)
-        put_stats(f"otherWarnPct{w}{kw}", oc[(oc.model == m) & (oc.k == k)
-                                             & (oc.rule == "top K per day")], "other_pct", src,
-                  "{:.0f}")
-om = oc[oc.rule == "top K per day"].groupby(["model", "k"]).other_pct.mean()
-put("otherWarnPctMin", om.min(), src, "{:.0f}")
-put("otherWarnPctMax", om.max(), src, "{:.0f}")
 src = "card_precision.csv"
 cp = pd.read_csv(R / src)
-put("cpDays", cp.n_days_used.min(), src, "{:.0f}")
 for m, w in MODELS.items():
     for k, kw in KWORD.items():
         r = cp[(cp.model == m) & (cp.k == k)].iloc[0]
         for lab in ("cp", "ncp"):
             put(f"{lab}{w}{kw}Mean", r[f"{lab}_mean"], src)
-            put(f"{lab}{w}{kw}Std", r[f"{lab}_std"], src)
 
 
 
@@ -470,9 +438,6 @@ if a.sparkov:
     for m, w in MODELS.items():
         put_stats(sp(f"prauc{w}"), sbp[(sbp.model == m) & (sbp.metric == "pr_auc")], "estimate",
                   src, lo="ci_low", hi="ci_high")
-        for t, fpw in FPRWORD.items():
-            put_stats(sp(f"recall{fpw}{w}"), sbp[(sbp.model == m) & (sbp.metric == FPRMETRIC[t])],
-                      "estimate", src, lo="ci_low", hi="ci_high")
 
     src = "datasets/sparkov/processed/fingerprint.json"
     sfp = json.loads((DATA / src.removeprefix("datasets/")).read_text())
@@ -486,8 +451,6 @@ if a.sparkov:
     put(sp("dataRowsTotal"), sum(s["rows"] for s in sfp["splits"].values()), src, "{:,.0f}")
     ste = sfp["splits"]["test"]
     ste_days = (ste["t_max"] - ste["t_min"]) / 86400
-    put(sp("testRowsPerDay"), ste["rows"] / ste_days, src, "{:,.0f}")
-    put(sp("testFraudPerDay"), round(ste["rows"] * ste["fraud_rate"]) / ste_days, src, "{:.1f}")
     put(sp("nWindowSpanDays"), ste_days / 4, src, "{:.1f}")
     # cards and card groups of the Sparkov test set, counted from the split itself
     src = "datasets/sparkov/processed/*.parquet + card_groups.assign_card_status"
@@ -498,7 +461,6 @@ if a.sparkov:
     for gname, gw in GWORD.items():
         in_g = pd.Series(status).isin(GROUPS[gname]).to_numpy()
         put(sp(f"groupRows{gw}"), in_g.sum(), src, "{:,.0f}")
-        put(sp(f"groupFraud{gw}"), te_.isFraud.to_numpy()[in_g].sum(), src, "{:,.0f}")
 
     # Sparkov reference band: original split, then validation and windows matched to IEEE-CIS
     put_null_band(S / "threshold_null_band.csv", "sparkov")
@@ -508,14 +470,6 @@ if a.sparkov:
     src = "sparkov: rolling_windows.csv + rolling_windows_ci.csv"
     srw = pd.read_csv(S / "rolling_windows.csv").merge(
         pd.read_csv(S / "rolling_windows_ci.csv"), on=["model", "target_fpr", "window"])
-    for m, w in MODELS.items():
-        for t, fpw in FPRWORD.items():
-            for win, ww in WWORD.items():
-                g = srw[(srw.model == m) & (srw.target_fpr == t) & (srw.window == win)]
-                put_stats(sp(f"fprRatio{w}{fpw}{ww}"), g, "fpr_ratio", src, "{:.2f}",
-                          lo="fpr_ratio_lo", hi="fpr_ratio_hi")
-    put(sp("nWindowBlocksMin"), srw.n_days.min(), src, "{:.0f}")
-    put(sp("nWindowBlocksMax"), srw.n_days.max(), src, "{:.0f}")
     # window intervals (two-level CI of the mean over seeds) that do not contain the target
     cell = srw.groupby(["target_fpr", "model", "window"])[["fpr_ratio_lo", "fpr_ratio_hi"]].mean()
     put(sp("nWindowCells"), len(cell.loc[0.001]), src, "{:.0f}")
@@ -523,11 +477,6 @@ if a.sparkov:
         c_ = cell.loc[t]
         put(sp(f"nWindowsExclOne{fpw}"), ((c_.fpr_ratio_lo > 1) | (c_.fpr_ratio_hi < 1)).sum(),
             src, "{:.0f}")
-    # the cell (model, window) with the lowest mean ratio at 1%, reported without its name
-    one = srw[srw.target_fpr == 0.01]
-    m_, w_ = one.groupby(["model", "window"]).fpr_ratio.mean().idxmin()
-    put_stats(sp("fprRatioLowestFprone"), one[(one.model == m_) & (one.window == w_)],
-              "fpr_ratio", src, "{:.2f}", lo="fpr_ratio_lo", hi="fpr_ratio_hi")
     cell = srw.groupby(["target_fpr", "model", "window"]).fpr_ratio.mean()
     for t, fpw in FPRWORD.items():
         put(sp(f"fprRatioRange{fpw}Min"), cell.loc[t].min(), src, "{:.2f}")
@@ -535,42 +484,23 @@ if a.sparkov:
 
     # Sparkov: the main K grid, then the supplementary grid at the same budget ratio
     srb = pd.read_csv(S / "review_budget.csv")
-    srci = pd.read_csv(S / "review_budget_recall_ci.csv")
     xrb = pd.read_csv(S / "review_budget_extra_k.csv")
-    xrci = pd.read_csv(S / "review_budget_recall_ci_extra_k.csv")
     assert sorted(xrb.k.unique()) == list(KWORD_EXTRA), "supplementary K grid differs"
-    for frame, cis, words, src in [
-            (srb, srci, KWORD, "sparkov: review_budget.csv + review_budget_recall_ci.csv"),
-            (xrb, xrci, KWORD_EXTRA,
-             "sparkov: review_budget_extra_k.csv + review_budget_recall_ci_extra_k.csv")]:
+    for frame, words, src in [(srb, KWORD, "sparkov: review_budget.csv"),
+                              (xrb, KWORD_EXTRA, "sparkov: review_budget_extra_k.csv")]:
         frame["gain"] = frame.recall_cum - frame.recall_policy_a
-        frame["saved_pct"] = 100 * frame.block_per_day / frame.alerts_per_day
         for m, w in MODELS.items():
             b = frame[frame.model == m]
             for k, kw in words.items():
                 g = b[b.k == k]
-                c = cis[(cis.model == m) & (cis.k == k)].iloc[0]
                 put_stats(sp(f"recallThreeZone{w}{kw}"), g, "recall_cum", src)
-                put(sp(f"recallThreeZone{w}{kw}Lo"), c.ci_low, src)
-                put(sp(f"recallThreeZone{w}{kw}Hi"), c.ci_high, src)
-                put_stats(sp(f"recallPolicyA{w}{kw}"), g, "recall_policy_a", src)
                 put_stats(sp(f"gainVsA{w}{kw}"), g, "gain", src)
-                put(sp(f"gainVsA{w}{kw}Lo"), c.diff_vs_a_low, src)
-                put(sp(f"gainVsA{w}{kw}Hi"), c.diff_vs_a_high, src)
-                put_stats(sp(f"workSavedPct{w}{kw}"), g, "saved_pct", src, "{:.1f}")
     put_stats(sp("recallAmountXGBoostKfour"), xrb[(xrb.model == "xgboost") & (xrb.k == 4)],
               "recall_amount", "sparkov: review_budget_extra_k.csv")
     put_costs("sparkov", xrb, {4: "Kfour", 13: "Kthirteen"}, "sparkov: review_budget_extra_k.csv")
     put(sp("gainVsAMaxFromKthirtynine"),
         xrb[xrb.k >= 39].groupby(["model", "k"]).gain.mean().max(),
         "sparkov: review_budget_extra_k.csv")
-    src = "sparkov: review_budget.csv"
-    for m, w in MODELS.items():
-        b = srb[(srb.model == m) & (srb.k == srb.k.min())]
-        put_stats(sp(f"recallPolicyB{w}"), b, "recall_policy_b", src)
-        put_stats(sp(f"blockPerDay{w}"), b, "block_per_day", src, "{:.1f}")
-        put_stats(sp(f"blockFalsePerDay{w}"), b, "block_false_per_day", src, "{:.1f}")
-        put_stats(sp(f"fprBlockPct{w}"), b.assign(p=100 * b.fpr_block), "p", src, "{:.3f}")
     both = pd.concat([srb, xrb])
     put(sp("recallGapEqualTotalMax"),
         (both.recall_cum - both.recall_policy_a_equal_total).abs().max(),
@@ -595,10 +525,6 @@ if a.sparkov:
     put(sp("valFraudPerDay"), f_spk, src, "{:.2f}")
     assert [round(k * f_spk / f_ieee) for k in KWORD] == list(KWORD_EXTRA), \
         "the supplementary grid is not the main grid times the ratio of validation frauds per day"
-    for kx, kxw in KWORD_EXTRA.items():
-        put(sp(f"budgetRatio{kxw}"), kx / f_spk, src, "{:.2f}")
-    for k, kw in KWORD.items():
-        put(sp(f"budgetRatio{kw}"), k / f_spk, src, "{:.1f}")
 
 
 OUT.parent.mkdir(parents=True, exist_ok=True)

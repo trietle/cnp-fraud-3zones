@@ -12,12 +12,7 @@ from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 
-
-def ece(y, p, bins=15):
-    """Expected calibration error with equal width bins."""
-    idx = np.minimum((p * bins).astype(int), bins - 1)
-    return sum(abs(y[idx == b].mean() - p[idx == b].mean()) * (idx == b).mean()
-               for b in range(bins) if (idx == b).any())
+from fraud_exp.evaluation.metrics import expected_calibration_error
 
 
 def logit(p):
@@ -39,7 +34,7 @@ def fit_cal(method, y, p):
 
 
 def scores(y, p):
-    return dict(ece=ece(y, p), brier=brier_score_loss(y, p),
+    return dict(ece=expected_calibration_error(y, p), brier=brier_score_loss(y, p),
                 pr_auc=average_precision_score(y, p), roc_auc=roc_auc_score(y, p))
 
 

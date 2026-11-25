@@ -16,7 +16,8 @@ import pandas as pd
 from sklearn.metrics import brier_score_loss
 
 from fraud_exp.data.loading import load_split_frame, resolve_data_root
-from fraud_exp.evaluation.calibration import crossfit_table, ece, fit_cal
+from fraud_exp.evaluation.calibration import crossfit_table, fit_cal
+from fraud_exp.evaluation.metrics import expected_calibration_error as ece
 from fraud_exp.evaluation.thresholds import threshold_at_fpr
 from fraud_exp.experiments.config import load_config
 from fraud_exp.experiments.layout import preds_path, seed_dir
