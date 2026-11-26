@@ -181,6 +181,9 @@ def put_null_band(path: Path, prefix: str) -> None:
         put(k(f"nullRatioAllBoosted{fpw}Max"), b.r.max(), src, "{:.2f}")
         put(k(f"nullBandAllBoosted{fpw}LoMean"), b.lo.mean(), src, "{:.2f}")
         put(k(f"nullBandAllBoosted{fpw}HiMean"), b.hi.mean(), src, "{:.2f}")
+        if not prefix and fpw == "Fprpointone":  # range of the upper band bound over the boosted trees
+            put(k(f"nullBandAllBoosted{fpw}HiMin"), b.hi.min(), src, "{:.2f}")
+            put(k(f"nullBandAllBoosted{fpw}HiMax"), b.hi.max(), src, "{:.2f}")
         put(k(f"nullPAllBoosted{fpw}Min"), b.p.min(), src, "{:.3f}")
         put(k(f"nullPAllBoosted{fpw}Max"), b.p.max(), src, "{:.3f}")
 
