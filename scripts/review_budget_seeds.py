@@ -32,7 +32,7 @@ from fraud_exp.evaluation.review_budget import (  # noqa: E402
 from fraud_exp.evaluation.seed_preds import add_seed_args, load_context  # noqa: E402
 from fraud_exp.evaluation.statistics import two_level_ci  # noqa: E402
 from fraud_exp.evaluation.thresholds import threshold_at_fpr  # noqa: E402
-from fraud_exp.zones import BLOCK_FPR, K_GRID  # noqa: E402
+from fraud_exp.zones import BLOCK_FPR, EXPERT_P_LOW, K_GRID  # noqa: E402
 
 K_CURVE = list(range(25, 1525, 25))
 UID_PARTS = ["card1", "addr1", "D1"]
@@ -105,18 +105,23 @@ for col, title in TABLES:
     print(pd.DataFrame({f"K={k}": ms(budget[budget.k == k], col) for k in K_GRID}).to_string())
 
 # Two-level bootstrap 95% CI (test days and seeds) of the mean over seeds of the cumulative recall
-# and of its gain over policy A. Every seed uses the same resampled days.
+# and of its gain over policy A. Every seed uses the same resampled days. With an expert who
+# recognises a fraud in WARN with probability p = EXPERT_P_LOW, the three zones exceed the same
+# total alerts reviewed by the expert by (1 - p) recall_block, and policy A by
+# recall_block + p (recall_warn - recall_policy_a).
 rng = np.random.default_rng(a.boot_seed)
 day_idx = [np.flatnonzero(day_te == d) for d in days_te]
 draws = rng.integers(0, len(days_te), size=(a.n_boot, len(days_te)))
 ci_rows = []
 for name in order:
     for k in K_GRID:
-        r_seeds, d_seeds = [], []
+        r_seeds, d_seeds, g_seeds, p_seeds = [], [], [], []
+        p = EXPERT_P_LOW
         for v in preds_by_seed.values():
             t_block = threshold_at_fpr(y_va, v["val"][name], BLOCK_FPR)
-            _, _, alert = zone_masks(v["test"][name], day_te, k, t_block)
+            block, _, alert = zone_masks(v["test"][name], day_te, k, t_block)
             hit = alert & (y_te == 1)
+            tp_b = np.array([(block[ix] & (y_te[ix] == 1)).sum() for ix in day_idx])
             hit_a = daily_topk_mask(v["test"][name], day_te, k) & (y_te == 1)
             tp = np.array([hit[ix].sum() for ix in day_idx])
             tp_a = np.array([hit_a[ix].sum() for ix in day_idx])
@@ -124,9 +129,14 @@ for name in order:
             r_seeds.append(tp[draws].sum(1) / pos[draws].sum(1))
             r_d = (tp - tp_a)[draws].sum(1) / pos[draws].sum(1)      # three zones minus policy A
             d_seeds.append(r_d)
-        (lo, hi), (dlo, dhi) = (two_level_ci(x, seed=a.boot_seed) for x in (r_seeds, d_seeds))
+            g_seeds.append((1 - p) * tp_b[draws].sum(1) / pos[draws].sum(1))
+            p_seeds.append((tp_b + p * (tp - tp_b - tp_a))[draws].sum(1) / pos[draws].sum(1))
+        (lo, hi), (dlo, dhi), (glo, ghi), (plo, phi) = (
+            two_level_ci(x, seed=a.boot_seed) for x in (r_seeds, d_seeds, g_seeds, p_seeds))
         ci_rows.append(dict(model=name, k=k, ci_low=lo, ci_high=hi,
-                            diff_vs_a_low=dlo, diff_vs_a_high=dhi))
+                            diff_vs_a_low=dlo, diff_vs_a_high=dhi,
+                            gap_equal_total_p_low_low=glo, gap_equal_total_p_low_high=ghi,
+                            diff_vs_a_p_low_low=plo, diff_vs_a_p_low_high=phi))
 ci = pd.DataFrame(ci_rows)
 ci.to_csv(agg / f"review_budget_recall_ci{EXTRA}.csv", index=False)
 print("\nCumulative recall, two-level bootstrap 95% CI over test days and seeds")

@@ -15,6 +15,7 @@ from fraud_exp.experiments.layout import preds_path
 BLOCK_FPR = 0.001                             # BLOCK threshold: FPR on validation
 FPR_TARGETS = (0.001, 0.005, 0.01, 0.05)      # recall-at-FPR table
 K_GRID = (30, 50, 100, 300, 500, 1000)        # WARN rows per day (daily review capacity)
+EXPERT_P_LOW = 0.7                            # lowest probability that the expert recognises a fraud
 
 
 def load_scores(d: Path, model: str, split: str, n_rows: int) -> np.ndarray:
