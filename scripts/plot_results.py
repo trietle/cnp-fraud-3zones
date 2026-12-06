@@ -106,7 +106,8 @@ def ratio_axis(ax, ks, per_day, name):
 P_GRID = [1.0, 0.9, 0.8, 0.7]
 fig, axes = plt.subplots(1, len(RATIO_SETS) + 1, figsize=(WIDTH, 2.9), sharex=True,
                          sharey=True, squeeze=False)
-for ax, (name, res, suffix, fkey) in zip(axes[0], RATIO_SETS, strict=False):
+# figure parts are lettered (a), (b), ... as the journal asks
+for ax, (name, res, suffix, fkey), letter in zip(axes[0], RATIO_SETS, "ab", strict=False):
     rb = pd.read_csv(res / f"review_budget{suffix}.csv")
     rci = pd.read_csv(res / f"review_budget_recall_ci{suffix}.csv")
     rb["gain"] = rb.recall_cum - rb.recall_policy_a
@@ -120,7 +121,7 @@ for ax, (name, res, suffix, fkey) in zip(axes[0], RATIO_SETS, strict=False):
         ax.fill_between(r, c.diff_vs_a_low, c.diff_vs_a_high, color=COLOR[m], alpha=0.12,
                         linewidth=0)
         ax.plot(r, g, color=COLOR[m], marker=MARKER[m], markersize=3.5, label=LABELS[m])
-    ratio_axis(ax, ks, per_day, name)
+    ratio_axis(ax, ks, per_day, f"({letter}) {name}")
 h, lab = axes[0, 0].get_legend_handles_labels()
 ax = axes[0, -1]
 rb = pd.read_csv(R / "review_budget.csv")
@@ -131,7 +132,7 @@ for p, ls in zip(P_GRID, ["-", "--", "-.", ":"], strict=True):
     g = (x.recall_block + p * (x.recall_warn - x.recall_policy_a)).groupby(x.k).mean().loc[ks]
     ax.plot(np.array(ks) / per_day, g, color=COLOR["xgboost"], linestyle=ls, linewidth=1.2,
             label=f"$p = {p:g}$")
-ratio_axis(ax, ks, per_day, "IEEE-CIS, XGBoost")
+ratio_axis(ax, ks, per_day, f"({'abc'[len(RATIO_SETS)]}) IEEE-CIS, XGBoost")
 ax.legend(frameon=False, loc="upper right", handlelength=2.2)
 fig.supxlabel(TEXT["raxis"], fontsize=8, y=-0.04)
 axes[0, 0].set_ylabel(TEXT["gain"])
@@ -145,6 +146,8 @@ cg = pd.read_csv(R / "by_card_group.csv").merge(pd.read_csv(R / "by_card_group_c
                                                 on=["model", "group", "target_fpr"])
 cg = cg[cg.target_fpr == 0.01]
 groups = ["Known fraud card", "Seen, no fraud", "New card", "No uid"]
+# one hatch per group, so that the groups stay apart in black and white (bars and legend alike)
+HATCH = ["", "////", "....", "xxxx"]
 g = cg.groupby(["model", "group"])[["recall", "recall_lo", "recall_hi"]].mean()
 fig, ax = plt.subplots(figsize=(WIDTH, 2.4))
 x = np.arange(len(MODELS))
@@ -152,7 +155,7 @@ w = 0.8 / len(groups)
 for i, grp in enumerate(groups):
     v = g.xs(grp, level="group").loc[MODELS]
     ax.bar(x + (i - 1.5) * w, v.recall, width=w - 0.02, color=SLOTS[i], label=TEXT[grp],
-           edgecolor="white", linewidth=0.5)
+           edgecolor="white", linewidth=0.5, hatch=HATCH[i])
     ax.errorbar(x + (i - 1.5) * w, v.recall, yerr=[v.recall - v.recall_lo, v.recall_hi - v.recall],
                 fmt="none", ecolor=INK, elinewidth=0.6, capsize=1.5)
 ax.set_xticks(x, [LABELS[m] for m in MODELS])
@@ -170,7 +173,7 @@ wins = ["W1", "W2", "W3", "W4"]
 FPR_PANELS = {0.001: [0.125, 0.25, 0.5, 1, 2, 4], 0.01: [0.75, 1, 1.5]}   # target: y ticks
 
 
-def fpr_window_panels(axes, results, name=""):
+def fpr_window_panels(axes, results, name="", letters="ab"):
     """One panel per target FPR (0.1% and 1%): realised FPR / target of each model and window."""
     r = Path(results) / "tier1_multiseed"
     rw = pd.read_csv(r / "rolling_windows.csv").merge(
@@ -180,7 +183,7 @@ def fpr_window_panels(axes, results, name=""):
     # reference band of the mean over seeds under no shift
     band = pd.read_csv(r / "threshold_null_band_pooled.csv").set_index(
         ["target_fpr", "model", "window"])[["band_lo", "band_hi"]].sort_index()
-    for ax, (t, ticks) in zip(axes, FPR_PANELS.items(), strict=True):
+    for ax, (t, ticks), letter in zip(axes, FPR_PANELS.items(), letters, strict=True):
         ax.axhline(1.0, color=MUTED, linewidth=0.8, linestyle="--")
         for i in range(0, len(wins), 2):
             ax.axvspan(i - 0.5, i + 0.5, color=GRID, alpha=0.45, linewidth=0, zorder=0)
@@ -200,7 +203,7 @@ def fpr_window_panels(axes, results, name=""):
         ax.set_yscale("log")
         ax.set_yticks(ticks, [f"{v:g}" for v in ticks])
         ax.set_yticks([], minor=True)
-        title = f"{name}{TEXT['target']} {t * 100:g}%"
+        title = f"({letter}) {name}{TEXT['target']} {t * 100:g}%"
         ax.set_title(title.replace(", T", ", t"), color=INK)
     axes[0].set_ylabel(TEXT["ratio"])
 
@@ -210,8 +213,8 @@ LEGEND = dict(loc="upper center", ncol=6, frameon=False, columnspacing=1.2, hand
 if a.sparkov:
     fig, axes = plt.subplots(2, 2, figsize=(WIDTH, 4.0), sharex=True, sharey="col",
                              gridspec_kw={"hspace": 0.28, "wspace": 0.22})
-    fpr_window_panels(axes[0], a.results, "IEEE-CIS, ")
-    fpr_window_panels(axes[1], a.sparkov, "Sparkov, ")
+    fpr_window_panels(axes[0], a.results, "IEEE-CIS, ", "ab")
+    fpr_window_panels(axes[1], a.sparkov, "Sparkov, ", "cd")
     for ax in axes[1]:
         ax.set_xlabel(TEXT["window"])
     h, lab = axes[0, 0].get_legend_handles_labels()
