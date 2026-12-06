@@ -24,6 +24,9 @@ Variance matching (for comparing two datasets at the same sampling error):
                         hold N legitimate rows. tau and the band are then computed on these days.
     --window-days L     consecutive test windows of L days from the start of the test set, instead
                         of --n-windows equal windows. The remainder at the end is dropped.
+    --val-days F N      keep N consecutive validation days from the F-th day (0 = first), instead of
+                        --val-neg-target. Used to check that the band does not depend on which
+                        validation days are kept.
 
 Writes <OUT_ROOT>_<suffix>/tier1_multiseed/threshold_null_band<tag>.csv (one row per seed, model,
 target and window, with the number of draws n_boot) and threshold_null_band<tag>_pooled.csv (the
@@ -78,6 +81,8 @@ ap.add_argument("--val-neg-target", type=int, default=None,
                 help="keep the last validation days until they hold this many legitimate rows")
 ap.add_argument("--window-days", type=float, default=None,
                 help="consecutive test windows of this many days (instead of --n-windows)")
+ap.add_argument("--val-days", type=int, nargs=2, default=None, metavar=("FIRST", "N"),
+                help="keep N consecutive validation days from day index FIRST (0 = first)")
 ap.add_argument("--tag", default="", help="suffix of the output file name")
 a = ap.parse_args()
 
@@ -95,6 +100,12 @@ if a.val_neg_target:
     keep_va = np.isin(day_va, vdays[:n_keep])
     print(f"validation subset: last {n_keep} of {len(vdays)} days, "
           f"{((y_va == 0) & keep_va).sum():,} legitimate rows (target {a.val_neg_target:,})")
+if a.val_days:
+    vdays = np.unique(day_va)
+    first, n = a.val_days
+    keep_va = np.isin(day_va, vdays[first:first + n])
+    print(f"validation subset: days {vdays[first]} to {vdays[first + n - 1]} of {vdays[0]} to "
+          f"{vdays[-1]}, {((y_va == 0) & keep_va).sum():,} legitimate rows")
 y_va, day_va = y_va[keep_va], day_va[keep_va]
 for v in preds_by_seed.values():
     v["val"] = {n: p[keep_va] for n, p in v["val"].items()}
