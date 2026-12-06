@@ -198,6 +198,30 @@ def put_null_band(path: Path, prefix: str) -> None:
         put(k(f"nullPAllBoosted{fpw}Max"), b.p.max(), src, "{:.3f}")
 
 
+
+def put_matched_block(path: Path, prefix: str) -> None:
+    """Keys of the matched Sparkov band on another block of validation days, target 0.1% only.
+
+    Robustness check of threshold_null_band_matched.csv (scripts/threshold_null_band.py
+    --val-days). Same definitions as put_null_band: nullNNegVal, kVal, thrRelSd (mean over seeds and
+    models), and over the boosted trees the range of the ratios, the mean upper band bound and the
+    smallest p value.
+    """
+    src = path.name
+    nb = pd.read_csv(path)
+    pool = pd.read_csv(path.with_name(path.stem + "_pooled.csv"))
+    x = nb[nb.target_fpr == 0.001]
+    assert x.k_val.nunique() == 1, f"{src}: k_val differs between seeds or models"
+    put(key_of(prefix, "nullNNegVal"), x.n_neg_val.iloc[0], src, "{:,.0f}")
+    put(key_of(prefix, "kValFprpointone"), x.k_val.iloc[0], src, "{:,.0f}")
+    put(key_of(prefix, "thrRelSdFprpointone"), x.thr_only_rel_sd.mean(), src, "{:.2f}")
+    b = pool[(pool.target_fpr == 0.001) & (pool.window == "all")].set_index("model").loc[BOOSTED]
+    put(key_of(prefix, "nullRatioAllBoostedFprpointoneMin"), b.ratio_obs.min(), src, "{:.2f}")
+    put(key_of(prefix, "nullRatioAllBoostedFprpointoneMax"), b.ratio_obs.max(), src, "{:.2f}")
+    put(key_of(prefix, "nullBandAllBoostedFprpointoneHiMean"), b.band_hi.mean(), src, "{:.2f}")
+    put(key_of(prefix, "nullPAllBoostedFprpointoneMin"), b.p_upper.min(), src, "{:.3f}")
+
+
 # --- overall test metrics: PR AUC and recall at target FPR
 src = "bootstrap_per_seed.csv"
 CI_COLS = ["model", "metric", "ci_low", "ci_high"]
@@ -488,6 +512,8 @@ if a.sparkov:
     # Sparkov reference band: original split, then validation and windows matched to IEEE-CIS
     put_null_band(S / "threshold_null_band.csv", "sparkov")
     put_null_band(S / "threshold_null_band_matched.csv", "sparkovMatched")
+    put_matched_block(S / "threshold_null_band_matched_early.csv", "sparkovMatchedEarly")
+    put_matched_block(S / "threshold_null_band_matched_mid.csv", "sparkovMatchedMid")
     put_rules(S / "threshold_rules.csv", "sparkov")
     # Sparkov: realised FPR / target per test window, and its range over models and windows
     src = "sparkov: rolling_windows.csv + rolling_windows_ci.csv"
