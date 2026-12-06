@@ -278,9 +278,10 @@ put("kValFprone", x.k_val.iloc[0], src, "{:,.0f}")
 xw = nb[(nb.target_fpr == 0.001) & (nb.window != "all")]
 put("nullSeedCellsFprpointone", len(xw), src, "{:.0f}")
 put("nullSeedCellsAboveFprpointone", xw.above_band.sum(), src, "{:.0f}")
-put("nullAboveCatBoostFprpointoneWfour",
-    nb[(nb.model == "catboost") & (nb.target_fpr == 0.001) & (nb.window == "W4")].above_band.sum(),
-    src, "{:.0f}")
+for m in ("catboost", "xgboost"):
+    put(f"nullAbove{MODELS[m]}FprpointoneWfour",
+        nb[(nb.model == m) & (nb.target_fpr == 0.001) & (nb.window == "W4")].above_band.sum(),
+        src, "{:.0f}")
 put("nullAboveXGBoostFproneAll",
     nb[(nb.model == "xgboost") & (nb.target_fpr == 0.01) & (nb.window == "all")].above_band.sum(),
     src, "{:.0f}")
