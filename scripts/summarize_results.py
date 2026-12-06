@@ -165,6 +165,9 @@ def put_null_band(path: Path, prefix: str) -> None:
     wins = nb[nb.window != "all"]
     put(k("nullNWindows"), wins.window.nunique(), src, "{:.0f}")
     put(k("nullWindowDays"), wins.window_days.mean(), src, "{:.1f}")
+    if prefix == "sparkovMatched":
+        # --window-days drops the remainder at the end, so "all" covers only the full windows
+        put(k("nullAllDays"), nb[nb.window == "all"].window_days.mean(), src, "{:.1f}")
     for t, fpw in FPRWORD.items():
         x = nb[nb.target_fpr == t]
         if x.empty:
@@ -363,6 +366,10 @@ assert bd.n_days.nunique() == 1, "every seed and model must use the same full te
 put("nFullDaysTest", bd.n_days.iloc[0], src, "{:.0f}")
 # false declines that the BLOCK target allows on a full test day: target FPR x legitimate rows
 days = pd.read_csv(R / "block_per_day.csv").drop_duplicates("day")
+# all test days (the day-block bootstrap resamples them) and the rows of the partial test day that
+# also holds validation transactions (left out of the statistics over days)
+put("nDaysTest", len(days), "block_per_day.csv", "{:.0f}")
+put("nPartialRowsTest", days.rows[~days.full_day].sum(), "block_per_day.csv", "{:,.0f}")
 legit = (days.rows - days.fraud)[days.full_day]
 put("targetFalseBlockPerFullDay", BLOCK_FPR * legit.mean(), "block_per_day.csv", "{:.1f}")
 BD_STATS = {"mean": "Mean", "std": "SdDays", "q90": "Qninety", "max": "Max"}
@@ -561,6 +568,8 @@ if a.sparkov:
     assert sbd.n_days.nunique() == 1, "every seed and model must use the same full test days"
     src = "sparkov: block_per_day_summary.csv"
     put(sp("nFullDaysTest"), sbd.n_days.iloc[0], src, "{:.0f}")
+    put(sp("nDaysTest"), pd.read_csv(S / "block_per_day.csv").day.nunique(),
+        "sparkov: block_per_day.csv", "{:.0f}")
     for m, w in MODELS.items():
         for cnt, word in (("block", "blockDay"), ("block_false", "blockFalseDay")):
             g = sbd[(sbd.model == m) & (sbd["count"] == cnt)]
