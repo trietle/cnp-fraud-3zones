@@ -204,7 +204,8 @@ def put_matched_block(path: Path, prefix: str) -> None:
 
     Robustness check of threshold_null_band_matched.csv (scripts/threshold_null_band.py
     --val-days). Same definitions as put_null_band: nullNNegVal, kVal, thrRelSd (mean over seeds and
-    models), and over the boosted trees the range of the ratios, the mean upper band bound and the
+    models), thrRelSdIndep (1/sqrt(k_val)), and over the boosted trees the range of the ratios,
+    the mean upper band bound and the
     smallest p value.
     """
     src = path.name
@@ -215,6 +216,7 @@ def put_matched_block(path: Path, prefix: str) -> None:
     put(key_of(prefix, "nullNNegVal"), x.n_neg_val.iloc[0], src, "{:,.0f}")
     put(key_of(prefix, "kValFprpointone"), x.k_val.iloc[0], src, "{:,.0f}")
     put(key_of(prefix, "thrRelSdFprpointone"), x.thr_only_rel_sd.mean(), src, "{:.2f}")
+    put(key_of(prefix, "thrRelSdIndepFprpointone"), (x.k_val ** -0.5).mean(), src, "{:.2f}")
     b = pool[(pool.target_fpr == 0.001) & (pool.window == "all")].set_index("model").loc[BOOSTED]
     put(key_of(prefix, "nullRatioAllBoostedFprpointoneMin"), b.ratio_obs.min(), src, "{:.2f}")
     put(key_of(prefix, "nullRatioAllBoostedFprpointoneMax"), b.ratio_obs.max(), src, "{:.2f}")
