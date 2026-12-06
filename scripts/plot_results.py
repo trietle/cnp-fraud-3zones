@@ -52,6 +52,8 @@ plt.rcParams.update({
     "figure.constrained_layout.use": True,  # axes fill WIDTH, so the PDF is close to \textwidth
     "mathtext.fontset": "custom", "mathtext.rm": "sans", "mathtext.it": "sans:italic",
 })
+# no creation date in the PDF, so an unchanged figure is identical byte for byte after a rerun
+SAVE = {"metadata": {"CreationDate": None}}
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--results", default="fraud_baselines_from_github_tuned_t4",
@@ -138,7 +140,7 @@ fig.supxlabel(TEXT["raxis"], fontsize=8, y=-0.04)
 axes[0, 0].set_ylabel(TEXT["gain"])
 fig.legend(h, lab, loc="outside upper center", ncol=6, frameon=False,
            columnspacing=1.2, handletextpad=0.3)
-fig.savefig(F / "gain_vs_ratio.pdf")
+fig.savefig(F / "gain_vs_ratio.pdf", **SAVE)
 plt.close(fig)
 
 # --- recall by card group at FPR 1%
@@ -163,7 +165,7 @@ ax.set_ylabel(TEXT["recall1"])
 ax.set_ylim(0, 1)
 ax.grid(axis="x", visible=False)
 ax.legend(ncol=4, frameon=False, loc="upper center", bbox_to_anchor=(0.5, 1.15))
-fig.savefig(F / "card_groups.pdf")
+fig.savefig(F / "card_groups.pdf", **SAVE)
 plt.close(fig)
 
 # --- realised FPR / target over the four test windows
@@ -221,7 +223,7 @@ if a.sparkov:
     h.append(matplotlib.patches.Patch(color=MUTED, alpha=0.35, linewidth=0))
     lab.append(TEXT["band"])
     fig.legend(h, lab, **{**LEGEND, "loc": "outside upper center", "ncol": 4})
-    fig.savefig(F / "fpr_windows_both.pdf")
+    fig.savefig(F / "fpr_windows_both.pdf", **SAVE)
     plt.close(fig)
 
 print(f"[OK] wrote figures to {F}: {', '.join(sorted(p.name for p in F.glob('*.pdf')))}")
