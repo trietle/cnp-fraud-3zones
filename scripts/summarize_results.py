@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+from scipy.stats import binom
 
 from fraud_exp.evaluation.card_groups import GROUPS, assign_card_status
 from fraud_exp.zones import BLOCK_FPR, EXPERT_P_LOW
@@ -112,9 +113,18 @@ def put_rules(path: Path, prefix: str) -> None:
     Per rule: rulesRatio Min and Max (range of the seed means of the boosted trees), rulesOver (seed
     and model cells above the target, all models), rulesRecallXGBoost (seed mean). rulesCells is the
     number of seed and model cells. rulesGapRatio Min and Max: the static rule on the test days
-    after a gap (window "gap"), and nGapDays the length of that gap.
+    after a gap (window "gap"), and nGapDays the length of that gap. lttCount, lttTargetPct and
+    lttReductionPct (IEEE-CIS only): the count c of Learn-then-Test (ltt_target in scripts/threshold_rules.py, delta
+    0.05) on the legitimate validation rows of threshold_null_band.csv, c / n0 and its gap to alpha.
     """
     src = path.name
+    if not prefix:
+        n0 = int(pd.read_csv(path.with_name("threshold_null_band.csv")).n_neg_val.iloc[0])
+        c = int(binom.ppf(0.05, n0, BLOCK_FPR))
+        c -= binom.cdf(c, n0, BLOCK_FPR) > 0.05
+        put("lttCount", c, src, "{:.0f}")
+        put("lttTargetPct", 100 * c / n0, src, "{:.3f}")
+        put("lttReductionPct", 100 * (1 - c / n0 / BLOCK_FPR), src, "{:.0f}")
     tr = pd.read_csv(path)
     gap = tr[(tr.target_fpr == 0.001) & (tr.rule == "static") & (tr.window == "gap")]
     ratio = gap[gap.model.isin(BOOSTED)].groupby("model").fpr_ratio.mean()
