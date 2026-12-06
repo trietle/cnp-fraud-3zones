@@ -40,15 +40,18 @@ SLOTS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#625
 COLOR = dict(zip(MODELS, SLOTS[:len(MODELS)], strict=True))
 MARKER = dict(zip(MODELS, ["o", "s", "^", "D", "v", "P"], strict=True))
 INK, MUTED, GRID = "#1f1f1e", "#6b6a64", "#e4e3de"
-WIDTH = 5.15  # inches, \textwidth of sn-jnl (372 pt), so 8 pt in the figure prints as 8 pt
+WIDTH = 6.30  # inches, \textwidth of sn-jnl with iicol (455 pt), so 8 pt in the figure prints as 8 pt
 
 plt.rcParams.update({
-    "font.family": "serif", "font.size": 8, "axes.titlesize": 8, "axes.labelsize": 8,
-    "legend.fontsize": 7, "xtick.labelsize": 7, "ytick.labelsize": 7,
+    "font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "Liberation Sans"],
+    "font.size": 8, "axes.titlesize": 8, "axes.labelsize": 8,
+    "legend.fontsize": 8, "xtick.labelsize": 8, "ytick.labelsize": 8,
     "axes.edgecolor": MUTED, "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED,
     "text.color": INK, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.5,
     "axes.spines.top": False, "axes.spines.right": False, "lines.linewidth": 1.5,
     "pdf.fonttype": 42, "savefig.bbox": "tight", "savefig.pad_inches": 0.02,
+    "figure.constrained_layout.use": True,  # axes fill WIDTH, so the PDF is close to \textwidth
+    "mathtext.fontset": "custom", "mathtext.rm": "sans", "mathtext.it": "sans:italic",
 })
 
 ap = argparse.ArgumentParser()
@@ -119,7 +122,7 @@ def ratio_axis(ax, ks, per_day, name):
 # last panel: an expert who recognises a fraud in WARN with probability p (p = 1 elsewhere). The
 # three zones reach recall_block + p recall_warn and policy A p recall_policy_a (XGBoost, IEEE-CIS).
 P_GRID = [1.0, 0.9, 0.8, 0.7]
-fig, axes = plt.subplots(1, len(RATIO_SETS) + 1, figsize=(WIDTH, 2.6), sharex=True,
+fig, axes = plt.subplots(1, len(RATIO_SETS) + 1, figsize=(WIDTH, 2.9), sharex=True,
                          sharey=True, squeeze=False)
 for ax, (name, res, suffix, fkey) in zip(axes[0], RATIO_SETS, strict=False):
     rb = pd.read_csv(res / f"review_budget{suffix}.csv")
@@ -150,7 +153,7 @@ ratio_axis(ax, ks, per_day, "IEEE-CIS, XGBoost")
 ax.legend(frameon=False, loc="upper right", handlelength=2.2)
 fig.supxlabel(TEXT["raxis"], fontsize=8, y=-0.04)
 axes[0, 0].set_ylabel(TEXT["gain"])
-fig.legend(h, lab, bbox_to_anchor=(0.5, 1.1), loc="upper center", ncol=6, frameon=False,
+fig.legend(h, lab, loc="outside upper center", ncol=6, frameon=False,
            columnspacing=1.2, handletextpad=0.3)
 fig.savefig(F / "gain_vs_ratio.pdf")
 plt.close(fig)
@@ -161,7 +164,7 @@ cg = pd.read_csv(R / "by_card_group.csv").merge(pd.read_csv(R / "by_card_group_c
 cg = cg[cg.target_fpr == 0.01]
 groups = ["Known fraud card", "Seen, no fraud", "New card", "No uid"]
 g = cg.groupby(["model", "group"])[["recall", "recall_lo", "recall_hi"]].mean()
-fig, ax = plt.subplots(figsize=(WIDTH, 2.1))
+fig, ax = plt.subplots(figsize=(WIDTH, 2.4))
 x = np.arange(len(MODELS))
 w = 0.8 / len(groups)
 for i, grp in enumerate(groups):
@@ -233,7 +236,7 @@ if a.sparkov:
     h, lab = axes[0, 0].get_legend_handles_labels()
     h.append(matplotlib.patches.Patch(color=MUTED, alpha=0.35, linewidth=0))
     lab.append(TEXT["band"])
-    fig.legend(h, lab, bbox_to_anchor=(0.5, 1.04), **{**LEGEND, "ncol": 4})
+    fig.legend(h, lab, **{**LEGEND, "loc": "outside upper center", "ncol": 4})
     fig.savefig(F / "fpr_windows_both.pdf")
     plt.close(fig)
 
