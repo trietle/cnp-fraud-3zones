@@ -180,6 +180,15 @@ EOF
   FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 10000 \
       --val-neg-target 57203 --window-days 5.266756365740741 --tag _matched
   ```
+
+  The same matching is repeated on the first and the middle 26 validation days of Sparkov (`--val-days FIRST N`, target 0.1% only), to check how much the matched band depends on the choice of validation days.
+
+  ```bash
+  FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 10000 \
+      --targets 0.001 --val-days 0 26 --window-days 5.266756365740741 --tag _matched_early
+  FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONPATH=src uv run python scripts/threshold_null_band.py --n-boot 10000 \
+      --targets 0.001 --val-days 27 26 --window-days 5.266756365740741 --tag _matched_mid
+  ```
 - `scripts/threshold_rules.py` compares the threshold rule of the window tables with three rules fixed in advance: Learn-then-Test on validation (binomial p-value, delta = 0.05), the same rule re-estimated every test day on a sliding window of up to 21 labelled days that ends 7 days before the test day (label delay, training days are not used, so the first test days have shorter windows), and Learn-then-Test on that sliding window. The window `gap` repeats every rule on the test days after a gap of 7 days (`--gap-days`). It writes `threshold_rules.csv` (realised FPR / target, recall and declines per day per window) and stops if its first rule does not reproduce `rolling_windows.csv`. Each run takes less than a minute on a CPU:
 
   ```bash
