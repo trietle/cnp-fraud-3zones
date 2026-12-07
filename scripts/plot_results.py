@@ -9,7 +9,6 @@ Reads <results>/tier1_multiseed/*.csv (and the same files of Sparkov) and writes
     fpr_windows_both.pdf  realised FPR / target FPR over the four test windows, IEEE-CIS and
                           Sparkov on one y axis (only with --sparkov), with the reference band of
                           threshold_null_band.csv (scripts/threshold_null_band.py)
-With --lang vi the labels are in Vietnamese.
 Lines are means over seeds. Shaded bands and error bars are 95% two-level bootstrap CIs of the
 mean over seeds (test days and seeds). The reference band is that of the mean over seeds
 (threshold_null_band_pooled.csv). Platt scaling is monotone and leaves FPR and recall unchanged
@@ -18,7 +17,7 @@ mean over seeds (test days and seeds). The reference band is that of the mean ov
 Example:
     PYTHONPATH=src uv run python scripts/plot_results.py \\
         --results fraud_baselines_from_github_tuned_t4 --sparkov sparkov_from_github_tuned_t4 \\
-        [--lang vi] [--out <folder>]
+        [--out <folder>]
 """
 
 import argparse
@@ -60,37 +59,20 @@ ap.add_argument("--results", default="fraud_baselines_from_github_tuned_t4",
 ap.add_argument("--sparkov", default=None,
                 help="results folder of Sparkov. Adds its panel of gain_vs_ratio.pdf and "
                      "fpr_windows_both.pdf")
-ap.add_argument("--lang", choices=["en", "vi"], default="en", help="language of the labels")
 ap.add_argument("--out", default=None,
                 help="output folder (default: <results>/tier1_multiseed/figures)")
 a = ap.parse_args()
 R = Path(a.results) / "tier1_multiseed"
 F = Path(a.out) if a.out else R / "figures"
-TEXT = {
-    "en": {"zones": "Three zones", "polA": "Policy A (review only)",
-           "polB": "Policy B (block only)",
-           "kaxis": "$K$",
-           "raxis": "Budget ratio $r = K$ / validation frauds per day (log scale)",
-           "gain": "Recall gain over policy A",
-           "band": "Reference band (no shift)",
-           "recall": "Recall (test)", "recall1": "Recall at FPR 1% (test)",
-           "target": "Target FPR", "ratio": "Realised FPR / target FPR",
-           "window": "Consecutive test window",
-           "Known fraud card": "Known fraud card", "Seen, no fraud": "Seen, no fraud",
-           "New card": "New card", "No uid": "No uid"},
-    "vi": {"zones": "Ba vùng", "polA": "Chính sách A (chỉ rà soát)",
-           "polB": "Chính sách B (chỉ chặn)",
-           "kaxis": "$K$",
-           "raxis": "Tỷ số ngân sách $r = K$ / số fraud mỗi ngày trên validation (thang log)",
-           "gain": "Mức tăng recall so với chính sách A",
-           "band": "Dải tham chiếu (không dịch chuyển)",
-           "recall": "Recall (tập test)", "recall1": "Recall tại FPR 1% (tập test)",
-           "target": "FPR mục tiêu", "ratio": "FPR thực tế / FPR mục tiêu",
-           "window": "Cửa sổ test liên tiếp",
-           "Known fraud card": "Thẻ có gian lận trước đó",
-           "Seen, no fraud": "Thẻ đã thấy nhưng chưa có gian lận",
-           "New card": "Thẻ mới", "No uid": "Không định danh được"},
-}[a.lang]
+TEXT = {"kaxis": "$K$",
+        "raxis": "Budget ratio $r = K$ / validation frauds per day (log scale)",
+        "gain": "Recall gain over policy A",
+        "band": "Reference band (no shift)",
+        "recall1": "Recall at FPR 1% (test)",
+        "target": "Target FPR", "ratio": "Realised FPR / target FPR",
+        "window": "Consecutive test window",
+        "Known fraud card": "Known fraud card", "Seen, no fraud": "Seen, no fraud",
+        "New card": "New card", "No uid": "No uid"}
 F.mkdir(parents=True, exist_ok=True)
 
 # --- gain of the three zones over policy A against the budget ratio r = K / validation frauds
@@ -177,8 +159,7 @@ ax.set_xticks(x, [LABELS[m] for m in MODELS])
 ax.set_ylabel(TEXT["recall1"])
 ax.set_ylim(0, 1)
 ax.grid(axis="x", visible=False)
-ax.legend(ncol=4 if a.lang == "en" else 2, frameon=False, loc="upper center",
-          bbox_to_anchor=(0.5, 1.15 if a.lang == "en" else 1.27))
+ax.legend(ncol=4, frameon=False, loc="upper center", bbox_to_anchor=(0.5, 1.15))
 fig.savefig(F / "card_groups.pdf")
 plt.close(fig)
 
