@@ -1,6 +1,6 @@
 # Reproduction on Google Colab and Google Drive
 
-This file gives the pipeline of the paper as it was run: data preparation on a local machine, HPO and final seeds on a Colab T4, results on Google Drive. Run every command from the repository root. Each step needs the output of the step before it. For a run on a local machine or a cloud VM without Colab and Drive, see `REPRODUCTION_LOCAL.md`.
+This file gives the pipeline as it was run for the reported results: data preparation on a local machine, HPO and final seeds on a Colab T4, results on Google Drive. Run every command from the repository root. Each step needs the output of the step before it. For a run on a local machine or a cloud VM without Colab and Drive, see `REPRODUCTION_LOCAL.md`.
 
 The two datasets are IEEE-CIS (main) and Sparkov (negative control). The six models are `logreg_embed`, `lightgbm`, `xgboost`, `catboost`, `mlp` and `resnet_attn`. The final seeds are 95, 96, 97, 98 and 99.
 
@@ -116,17 +116,17 @@ colab usage
 **Notes on GitHub**
 
 - Every run clones the newest commit of `BRANCH` (default `colab-running`). Push the code to this branch before a run. A change that is only on the local machine is not used by Colab.
-- Private repository: a token is needed. Use a fine-grained token with read-only access to the contents of this repository only. Pass it as `GITHUB_TOKEN=<token>` on the command, or store it as the Colab secret `GITHUB_TOKEN` when the notebook runs in the browser. The launchers remove the token from the saved log and from the CLI history. The token is visible in the process list of the local machine while `colab exec` runs.
-- Public repository: GitHub needs no token to clone. The current launchers and notebooks still expect `GITHUB_TOKEN`. `colab_run.sh` and `colab_hpo.sh` stop when the variable is not set, and the notebook asks for it with a prompt that blocks a run through the CLI. A run without a token needs a small code change in the launchers and in the clone cell. This change is not made yet.
+- The repository is public, so the clone needs no token.
+- A token is optional and only needed for a private copy of the repository. Use a fine-grained token with read-only access to the contents of that repository only. Pass it as `GITHUB_TOKEN=<token>` before the command, or store it as the Colab secret `GITHUB_TOKEN` when the notebook runs in the browser. Without it, the notebook clones without authentication. When a token is set, the launchers remove it from the saved log and from the CLI history. It is visible in the process list of the local machine while `colab exec` runs.
 
 ## Step 3: hyperparameter optimisation on a Colab T4
 
 **Command**
 
 ```
-GITHUB_TOKEN=<read-only token> bash scripts/colab_hpo.sh ieee-cis smoke
-GITHUB_TOKEN=<read-only token> bash scripts/colab_hpo.sh ieee-cis
-GITHUB_TOKEN=<read-only token> bash scripts/colab_hpo.sh sparkov
+bash scripts/colab_hpo.sh ieee-cis smoke
+bash scripts/colab_hpo.sh ieee-cis
+bash scripts/colab_hpo.sh sparkov
 ```
 
 The launcher runs `notebooks/colab_hpo.ipynb` or `notebooks/colab_hpo_sparkov.ipynb`. For each model the notebook calls:
@@ -158,8 +158,8 @@ uv run python scripts/run_hpo.py model=<model> seed=95 experiment=zones
 One seed per session. Repeat for the seeds 95 to 99, then for Sparkov.
 
 ```
-SEEDS="95" GITHUB_TOKEN=<read-only token> bash scripts/colab_run.sh ieee-cis
-SEEDS="95" GITHUB_TOKEN=<read-only token> bash scripts/colab_run.sh sparkov
+SEEDS="95" bash scripts/colab_run.sh ieee-cis
+SEEDS="95" bash scripts/colab_run.sh sparkov
 ```
 
 For each model the notebook runs the dev stage, the final stage and the zone analysis. After the six models it runs the calibration check.
@@ -187,7 +187,7 @@ uv run python scripts/calibrate_scores.py --seed <seed>
 - `scripts/stage_done.py` skips finished stages. After a disconnect, run the same command again and the run continues at the first unfinished stage. `FORCE=1` trains again.
 - All seeds of one dataset must use the same `RUN_SUFFIX` (`tuned_t4`) and the same GPU type, because the pooling reads one results folder.
 - The notebook stops when the GPU name does not contain `T4` (`REQUIRE_GPU`).
-- The T4 runs are the basis of all paper numbers. Runs on a local machine are for tests only.
+- The T4 runs are the basis of all reported numbers. Runs on a local machine are for tests only.
 
 ## Step 5: pooling and three zones analysis
 
@@ -244,7 +244,7 @@ FRAUD_DATASET=sparkov OUT_ROOT=<drive>/sparkov_from_github RUN_SUFFIX=tuned_t4 \
 **Notes**
 
 - `<results>` is `<OUT_ROOT>_<RUN_SUFFIX>`.
-- `colab_run.sh` removes the GitHub token from the saved session log and from the CLI history.
+- When `GITHUB_TOKEN` is set, `colab_run.sh` removes it from the saved session log and from the CLI history.
 - Two sessions that write to the same Drive folder at the same time can lose MLflow rows. The result files are not affected.
 
 ## Step 7: manual analysis of the results on the local machine

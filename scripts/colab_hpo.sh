@@ -11,8 +11,8 @@
 #   smoke  2 trials per model and no re-rank, to measure the time per trial, SMOKE_TEST = True
 # Example: bash scripts/colab_hpo.sh ieee-cis smoke
 #
-# Needs: the colab CLI with a working login, and GITHUB_TOKEN in the environment (read-only token
-# for the repository, the same as the notebook uses).
+# Needs: the colab CLI with a working login. The repository is public, so no token is needed.
+# GITHUB_TOKEN is optional: set it (read-only token) only to clone a private copy of the repository.
 # Options through the environment:
 #   KEEP=1       do not stop the session at the end, for example to read the logs or reuse the VM
 #   TIMEOUT=sec  time limit of the run in seconds (default 86400). colab exec stops after 30 s
@@ -42,7 +42,6 @@ case "$MODE" in
 esac
 
 command -v colab >/dev/null || { echo "[ERROR] The colab CLI is not installed. Run: uv tool install google-colab-cli" >&2; exit 1; }
-: "${GITHUB_TOKEN:?[ERROR] Set GITHUB_TOKEN (read-only token of the repository) before the run}"
 [ -f "$NOTEBOOK" ] || { echo "[ERROR] $NOTEBOOK not found" >&2; exit 1; }
 
 SESSION="${SESSION:-hpo-${DATASET}}"
@@ -85,11 +84,14 @@ finish() {
     echo "[OK] Session log: $LOG"
     # colab exec --env writes the token as a line of code into the session history. Remove it from
     # the saved log and from the history of the CLI.
-    for f in "$LOG" "$HOME"/.config/colab-cli/history/*
-    do
-      [ -f "$f" ] && sed -i -E 's/(github_pat_|ghp_)[A-Za-z0-9_]+/<redacted>/g' "$f"
-    done
-    echo "[OK] Token removed from the log and the CLI history"
+    if [ -n "${GITHUB_TOKEN:-}" ]
+    then
+      for f in "$LOG" "$HOME"/.config/colab-cli/history/*
+      do
+        [ -f "$f" ] && sed -i -E 's/(github_pat_|ghp_)[A-Za-z0-9_]+/<redacted>/g' "$f"
+      done
+      echo "[OK] Token removed from the log and the CLI history"
+    fi
     if [ "$KEEP" = "1" ]
     then
       echo "[OK] Session $SESSION is still running. Stop it with: colab stop -s $SESSION"
@@ -109,6 +111,8 @@ colab new -s "$SESSION" --gpu T4 "${MEM_FLAG[@]}"
 SESSION_STARTED=1
 colab status -s "$SESSION" || echo "[WARN] Could not read the machine shape"
 colab drivemount -s "$SESSION"
-# --env puts the token in the remote kernel only. It is visible in the process list of this machine
-# while the command runs.
-colab exec -s "$SESSION" --timeout "$TIMEOUT" --env "GITHUB_TOKEN=${GITHUB_TOKEN}" -f "$RUN_NB"
+# The token is optional. --env puts it in the remote kernel only. It is visible in the process list
+# of this machine while the command runs.
+ENV_FLAG=()
+[ -n "${GITHUB_TOKEN:-}" ] && ENV_FLAG=(--env "GITHUB_TOKEN=${GITHUB_TOKEN}")
+colab exec -s "$SESSION" --timeout "$TIMEOUT" "${ENV_FLAG[@]}" -f "$RUN_NB"

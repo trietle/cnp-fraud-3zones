@@ -7,7 +7,7 @@ For the full pipeline with training, see `REPRODUCTION_COLAB.md` (as run for the
 | Step | Main command | Needs |
 |---|---|---|
 | 0. Setup | `uv sync --inexact` | Python 3.13 |
-| 1. Download the trained results | `scripts/download_results.py` | about 9 GB free disk space during the download |
+| 1. Download the trained results | `scripts/download_results.py` | about 10 GB free disk space during the download |
 | 2. Data and temporal split | `scripts/download_ieee_cis.py`, `scripts/prepare_data.py` | a Kaggle token |
 | 3. Pooled analysis | `scripts/aggregate_seeds.py`, `scripts/review_budget_seeds.py` and others | the outputs of steps 1 and 2 |
 | 4. Reference band of the realised FPR | `scripts/threshold_null_band.py` | steps 1 and 2 |
@@ -45,7 +45,7 @@ uv run python scripts/download_results.py --only sparkov   # one dataset only
 
 | Folder | Content | Size |
 |---|---|---|
-| `fraud_baselines_from_github_tuned_t4/` | IEEE-CIS, 6 models, seeds 95 to 99 | 7.1 GB |
+| `fraud_baselines_from_github_tuned_t4/` | IEEE-CIS, 6 models, seeds 95 to 99 | 7.5 GB |
 | `sparkov_from_github_tuned_t4/` | Sparkov, 6 models, seeds 95 to 99 | 1.9 GB |
 
 Each folder holds `runs_log.csv`, `tier1_multiseed/` (the pooled files of the Colab run) and, for every seed, `tier1_seed_<seed>/preds/` (validation and test scores), `metrics/`, `logs/` and `plots/`, plus `mlflow.db` and `mlruns/`.
@@ -162,7 +162,7 @@ FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 PYTHONP
 
 **Output**
 
-`<results folder>/tier1_multiseed/`, for example `seed_bootstrap_table.csv`, `pairwise_significance.csv`, `rolling_windows.csv`, `rolling_windows_ci.csv`, `review_budget.csv`, `review_budget_recall_ci.csv`, `review_workload_split.csv`, `by_card_group.csv`, `by_card_group_ci.csv`, `block_per_day.csv` and `block_per_day_summary.csv`. Step 7.6 of `REPRODUCTION_COLAB.md` lists every file and its columns.
+`<results folder>/tier1_multiseed/`, for example `seed_bootstrap_table.csv`, `pairwise_significance.csv`, `rolling_windows.csv`, `rolling_windows_ci.csv`, `review_budget.csv`, `review_budget_recall_ci.csv`, `review_workload_split.csv`, `by_card_group.csv`, `by_card_group_ci.csv`, `block_per_day.csv` and `block_per_day_summary.csv`. Step 7.6 of `REPRODUCTION_COLAB.md` lists the main files and their columns.
 
 **Notes**
 
@@ -271,6 +271,7 @@ PYTHONPATH=src uv run python scripts/summarize_results.py --results fraud_baseli
 
 - The script reads the outputs of Steps 3 to 6 and the split of Step 2, so it runs after them. It stops if the runs did not use the split of `fingerprint.json`.
 - Without `--sparkov` the table holds the IEEE-CIS numbers only.
+- `--data-root` is the folder that holds `ieee-cis/` and `sparkov/` (default `datasets` in the repository root). The script does not read `FRAUD_DATA_ROOT`.
 
 ## Step 8: figures
 
@@ -304,20 +305,36 @@ Vector PDF figures in `fraud_baselines_from_github_tuned_t4/tier1_multiseed/figu
 uv run python - <<'EOF'
 from pathlib import Path
 import numpy as np, pandas as pd
+CI = ("ci_", "_lo", "_hi", "_low", "_high", "n_excl_zero", "n_boot", "significant")
 for root in ["fraud_baselines_from_github_tuned_t4", "sparkov_from_github_tuned_t4"]:
     for old in sorted(Path(root, "tier1_multiseed_drive").glob("*.csv")):
-        new = Path(root, "tier1_multiseed", old.name)
-        a, b = pd.read_csv(old), pd.read_csv(new)
-        num = a.select_dtypes("number").columns
-        same = a.shape == b.shape and a.drop(columns=num).equals(b.drop(columns=num))
-        diff = np.nanmax(np.abs(a[num].values - b[num].values)) if same and len(num) else None
-        print(root, old.name, "same layout" if same else "LAYOUT DIFFERS", "max diff", diff)
+        if "formatted" in old.name:
+            continue
+        a, b = pd.read_csv(old), pd.read_csv(Path(root, "tier1_multiseed", old.name))
+        cols = [c for c in a.columns if c in b.columns and not any(t in c for t in CI)]
+        keys = [c for c in cols if a[c].dtype == object or c in ("seed", "k", "target_fpr")]
+        vals = [c for c in cols if c not in keys]
+        m = a[cols].merge(b[cols], on=keys, suffixes=("_drive", "_new"))
+        diff = max((np.nanmax(np.abs(m[c + "_drive"].astype(float) - m[c + "_new"].astype(float)))
+                    for c in vals), default=None) if len(m) else None
+        print(root, old.name, "rows", len(a), "matched", len(m), "max diff", diff)
 EOF
 ```
 
 **Notes**
 
-- A maximum difference of 0 in every file means that the local analysis reproduces the pooled files of the Colab run. `None` means that the file has only text columns.
-- The Colab run used 1,000 draws and a CI per seed. So the CI columns differ, and `rolling_windows_ci.csv`, `by_card_group.csv` and `pairwise_significance.csv` change layout. Every point estimate must still match.
-- `review_budget_recall_ci.csv` and `review_budget_recall_ci_extra_k.csv` of Sparkov gain four columns (the CIs at an expert accuracy p = 0.7), which the code added after the Colab run. The six other columns must still match.
+- The check compares the point estimates only: the columns that both files share, without the CI bounds. Every file must match all its rows with a maximum difference of 0 (about 1e-16 from rounding in `pairwise_significance.csv`). `None` marks a file with CI columns only (`review_budget_recall_ci*.csv`).
+- The CIs differ, because the Colab run used 1,000 draws and one CI per seed, and the local run uses 10,000 draws of the two-level bootstrap.
+- The layout of several files changed after the Colab run:
+
+| File | Change |
+|---|---|
+| `bootstrap_per_seed.csv` | the CI columns per seed are removed |
+| `by_card_group.csv` | the CI columns are removed. The CIs are in `by_card_group_ci.csv` |
+| `pairwise_significance.csv` | `n_excl_zero` is removed |
+| `rolling_windows_ci.csv` | one CI per seed (480 rows) becomes one pooled CI (96 rows) |
+| `review_budget.csv`, Sparkov `review_budget_extra_k.csv` | new columns `n_days`, `precision_cum` and `missed_amount_policy_a` |
+| `review_budget_recall_ci*.csv` (both datasets) | four new columns, the CIs at an expert accuracy p = 0.7 |
+| `seed_bootstrap_table*.csv` | same layout, other CI bounds |
+
 - To compare the Platt files of Step 6, replace `tier1_multiseed_drive` by `metrics_drive/tier1_seed_<seed>` and `tier1_multiseed` by `tier1_seed_<seed>/metrics`. The difference must be 0 in every file.

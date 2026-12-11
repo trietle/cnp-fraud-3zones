@@ -1,9 +1,10 @@
-"""Download the T4 results of the paper from Google Drive and unzip them into the repository root.
+"""Download the T4 results from Google Drive and unzip them into the repository root.
 
 Two zip files are shared on Drive. Each holds one results folder <OUT_ROOT>_<RUN_SUFFIX>:
     fraud_baselines_from_github_tuned_t4   IEEE-CIS, 5 seeds, 6 models
     sparkov_from_github_tuned_t4           Sparkov, 5 seeds, 6 models
-After the download, paper/REPRODUCE.md (level 1) rebuilds every number, table and figure.
+After the download, REPRODUCTION_FROM_RESULTS.md rebuilds every pooled result, the summary table
+and the figures.
 
 An existing results folder is kept and the download is skipped. With --force the old folder is
 renamed to <folder>.old-<time> (never deleted) and the new one takes its place. The zip is removed
@@ -114,5 +115,4 @@ for key in a.only:
     size = sum(f.stat().st_size for f in target.rglob("*") if f.is_file()) / 1e9
     print(f"[OK] {target} ({size:.1f} GB)")
 
-print("\nNext: rebuild the numbers, tables and figures with paper/REPRODUCE.md (level 1). "
-      "git status shows any file that differs from the committed results.")
+print("\nNext: follow REPRODUCTION_FROM_RESULTS.md from Step 2.")
