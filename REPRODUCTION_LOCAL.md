@@ -204,8 +204,8 @@ FRAUD_DATASET=sparkov OUT_ROOT=./results_sparkov RUN_SUFFIX=local \
 - `rank_agreement` is IEEE-CIS only. The extra K grid 4 to 129 keeps the ratio of K to the daily number of frauds equal to that of IEEE-CIS.
 - `review_budget_seeds.py --k-grid ...` ends with exit code 1 even when it succeeds. Check that `review_budget_extra_k.csv` and `review_budget_recall_ci_extra_k.csv` were written.
 - `bash scripts/smoke_test.sh` runs the same pooling on the folders of `run_local.sh` with a small bootstrap.
-- The reference band (`threshold_null_band.py`), the threshold rules (`threshold_rules.py`) and the daily BLOCK counts (`block_per_day.py`) also run on a local results folder. Use the commands of Step 4 of `REPRODUCTION_FROM_RESULTS.md` with `OUT_ROOT=./results_ieee` or `OUT_ROOT=./results_sparkov` and `RUN_SUFFIX=local`.
-- `summarize_results.py` and `plot_results.py` need `runs_log.csv`, which only the Colab notebooks write (Step 6). They stop on a local results folder and run on the T4 results only.
+- The daily BLOCK counts (`block_per_day.py`), reference bands (`threshold_null_band.py`), and threshold rules (`threshold_rules.py`) also run on local results. Use the corresponding commands in Steps 3, 4, and 5 of `REPRODUCTION_FROM_RESULTS.md` with `OUT_ROOT=./results_ieee` or `OUT_ROOT=./results_sparkov` and `RUN_SUFFIX=local`.
+- `summarize_results.py` requires `runs_log.csv` to verify the split fingerprint. The Colab notebooks write that file. `plot_results.py` reads the summary CSV and pooled analysis files.
 
 ## Step 6: logging
 

@@ -10,7 +10,7 @@ The three zones split the test transactions by fraud score and by daily review c
 - **WARN** holds, for each day, the K highest scoring transactions that are not BLOCK. K is the daily review budget and takes the values 30, 50, 100, 300, 500 and 1000.
 - **ALLOW** holds all other transactions.
 
-Every threshold is chosen on the validation set. The test set is read once, in the final stage.
+The final stage scores the test set after the dev stage freezes its validation threshold. The analysis scripts then read the saved scores and test labels. They choose static thresholds on validation and replay rolling rules using labels available under the specified delay.
 
 ## Where to start
 
@@ -18,7 +18,7 @@ Every threshold is chosen on the validation set. The test set is read once, in t
 |---|---|
 | Run the full pipeline on a local machine or a cloud VM | `REPRODUCTION_LOCAL.md` |
 | Run the full pipeline as it was run for the reported results (Colab T4 and Google Drive) | `REPRODUCTION_COLAB.md` |
-| Reproduce the three zones analysis from the trained results, without training and without a GPU | `REPRODUCTION_FROM_RESULTS.md` |
+| Reproduce every pooled result, the summary of the reported numbers and the figures from the trained results, without training and without a GPU | `REPRODUCTION_FROM_RESULTS.md` |
 
 Each guide lists every command in order. This README gives only the overview.
 

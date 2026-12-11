@@ -296,17 +296,12 @@ The pooling of 7.4 overwrites `tier1_multiseed/`. The backup keeps the files of 
 
 ### 7.4 Run the pooling on the local machine
 
-Run the two loops of Step 5 with `OUT_ROOT=./fraud_baselines_from_github` and `OUT_ROOT=./sparkov_from_github`, and `RUN_SUFFIX=tuned_t4`. Then run the supplementary K grid of Sparkov, which the notebook does not run:
-
-```
-FRAUD_DATASET=sparkov OUT_ROOT=./sparkov_from_github RUN_SUFFIX=tuned_t4 \
-  uv run python scripts/review_budget_seeds.py --seeds 95 96 97 98 99 --k-grid 4 6 13 39 65 129
-```
+Use the analysis commands in Step 3 of `REPRODUCTION_FROM_RESULTS.md`, starting after its backup commands if you already made the backup in Section 7.3. The commands include the daily BLOCK counts and the supplementary Sparkov K grid.
 
 **Notes**
 
-- The reported CIs use `--n-boot 10000` for `aggregate_seeds`, `review_budget_seeds` and `eval_card_groups`. On a CPU, `aggregate_seeds.py` then takes about 26 min on IEEE-CIS and 85 min on Sparkov. The bootstrap seed is fixed, so a rerun gives the same numbers.
-- The reference band, the threshold rules, the daily BLOCK counts, the summary of every reported number and the figures follow with the commands of Step 4 of `REPRODUCTION_FROM_RESULTS.md`.
+- The reported CIs use `--n-boot 10000` for `aggregate_seeds`, `review_budget_seeds` and `eval_card_groups`. On a CPU, `aggregate_seeds.py` then takes about 28 min on IEEE-CIS and 85 min on Sparkov. The bootstrap seed is fixed, so a rerun gives the same numbers.
+- Continue with Steps 4 to 8 of `REPRODUCTION_FROM_RESULTS.md` for the reference bands, threshold rules, Platt scaling, summary CSV, and figures.
 - `review_budget_seeds.py --k-grid ...` ends with exit code 1 even when it succeeds, because it stops with `raise SystemExit("<message>")`. Check that `review_budget_extra_k.csv` and `review_budget_recall_ci_extra_k.csv` were written.
 
 ### 7.5 Compare with the pooled files of Colab
@@ -347,5 +342,5 @@ A maximum difference of 0 in every file means that the local pooling reproduces 
 
 - Take every reported number from these files, not from the printed output of a script. Note the file and the column of each number, so that it can be checked later.
 - Report the std over seeds and the two-level CI separately. Do not add them.
-- Every threshold is chosen on validation. The test set gives only the reported numbers.
+- Static thresholds are chosen on validation. The rolling rules use labels available under the specified delay.
 - A later fix of an analysis script needs only 7.3 to 7.5 again. The T4 scores stay the same.
